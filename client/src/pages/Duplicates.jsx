@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { Empty } from '../components/ui';
 import { TxRow } from '../components/TxList';
 
@@ -12,7 +12,7 @@ export default function Duplicates() {
   const [pairs, setPairs] = useState(null);
   useEffect(() => { api.get('/duplicates').then(setPairs).catch(toastError); }, [version]); // eslint-disable-line
   const notDup = async (p) => { await api.post('/duplicates/review', { key: p.key, decision: 'not_duplicate' }); toast(t('saved')); changed(); };
-  const delTx = async (tx) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/transactions/' + tx.id); toast(t('deleted')); changed(); };
+  const delTx = async (tx) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/transactions/' + tx.id); undoToast('transactions', Number(tx.id)); changed(); };
   return (
     <>
       <div className="page-head"><div><h1>👯 {t('duplicates')}</h1><div className="sub">{t('dup_hint')}</div></div></div>

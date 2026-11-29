@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money, fdate, todayStr } from '../util';
 import { Money, Empty, Modal, Field } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -53,7 +53,7 @@ export function InvestmentDetail() {
   if (!inv) return <Empty />;
   const del = async () => {
     if (!window.confirm(t('confirm_delete'))) return;
-    try { await api.del('/investments/' + id); toast(t('deleted')); await changed(); nav('/investments'); } catch (e) { toastError(e); }
+    try { await api.del('/investments/' + id); undoToast('investments', Number(id)); await changed(); nav('/investments'); } catch (e) { toastError(e); }
   };
   const saveVal = async () => {
     try { await api.post(`/investments/${id}/valuations`, valForm); setValForm(null); toast(t('saved')); changed(); } catch (e) { toastError(e); }

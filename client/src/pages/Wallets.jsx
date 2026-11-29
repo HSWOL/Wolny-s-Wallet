@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money } from '../util';
 import { Money, Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -47,7 +47,7 @@ export function WalletDetail() {
   if (!w) return <Empty />;
   const del = async () => {
     if (!window.confirm(t('confirm_delete'))) return;
-    try { await api.del('/wallets/' + id); toast(t('deleted')); await changed(); nav('/wallets'); } catch (e) { toastError(e); }
+    try { await api.del('/wallets/' + id); undoToast('wallets', Number(id)); await changed(); nav('/wallets'); } catch (e) { toastError(e); }
   };
   return (
     <div className="col" style={{ gap: 16 }}>

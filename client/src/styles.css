@@ -320,3 +320,34 @@ body { touch-action: manipulation; overscroll-behavior-x: none; }
 .price-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 .price-cell { display: flex; flex-direction: column; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
 .price-cell b { font-size: 1.1rem; }
+.toast { display: flex; align-items: center; gap: 12px; }
+.toast-act { background: transparent; border: 1px solid rgba(255,255,255,.5); color: #fff; border-radius: 8px; padding: 4px 10px; font-weight: 700; cursor: pointer; font: inherit; }
+
+/* app lock */
+html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 9999; background: var(--bg) url('/icon.svg') center / 96px no-repeat; }
+.lock-wrap { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: var(--bg); }
+.lock-card { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; }
+.pin-dots { display: flex; gap: 14px; justify-content: center; min-height: 18px; }
+.pin-dots span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); }
+.pin-dots span.on { background: var(--accent); }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px; justify-content: center; direction: ltr; }
+.pin-pad button { width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.6rem; font-weight: 600; cursor: pointer; }
+.pin-pad button:active { background: var(--accent-soft); }
+.pin-pad button.ghost { border: none; background: transparent; font-size: 1.3rem; }
+.bio-btn { font-size: 1.05rem; padding: 12px 22px; }
+
+/* favourites */
+.fav-card { padding: 12px 14px; }
+.fav-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.fav-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.fav-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 84px; max-width: 120px; padding: 10px 8px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; font: inherit; }
+.fav-btn:active { background: var(--accent-soft); }
+.fav-ico { font-size: 1.4rem; }
+.fav-name { font-size: .82rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.fav-amt { font-size: .75rem; color: var(--muted); }
+.fav-tools { display: flex; gap: 4px; }
+.fav-tools button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; width: 28px; height: 26px; cursor: pointer; }
+.offline-bar { background: var(--warn-soft); color: var(--warn); text-align: center; font-size: .85rem; font-weight: 600; padding: 6px 12px; border-radius: 10px; margin: 8px 16px 0; }
+.offline-bar.sync { background: var(--info-soft); color: var(--info); }

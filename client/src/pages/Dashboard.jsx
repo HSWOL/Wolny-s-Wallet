@@ -6,6 +6,7 @@ import { useApp } from '../store';
 import { money, fdate, txLink, periodRange, periodToRange } from '../util';
 import { Money, Empty } from '../components/ui';
 import { TxRow } from '../components/TxList';
+import Favorites from '../components/Favorites';
 import { BarsChart, Donut, LinesChart } from '../components/charts';
 
 export function payRecurring(openTx, r) {
@@ -25,6 +26,7 @@ export default function Dashboard() {
   const EXP = { type: ['expense'], living: '1' };
   return (
     <div className="col" style={{ gap: 16 }}>
+      <Favorites />
       <div className="grid g3">
         <div className="card hero clickable" style={{ gridColumn: 'span 2' }} onClick={(e) => !e.target.closest('a') && nav('/reports?tab=networth')}>
           <div className="row between"><span className="label">{t('headline_net')}</span><Link to="/settings/dashboard" className="chip" style={{ color: '#fff' }}>✎ {t('customize')}</Link></div>

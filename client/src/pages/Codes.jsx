@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money, fdate, todayStr, fileToDataUrl, periodRange } from '../util';
 import { Empty, Seg, Modal, Field, WalletSelect, PeriodPicker, MultiSelect, EntitySelect } from '../components/ui';
 import { BarsChart } from '../components/charts';
 
 // A "slot" is the code the employee sent; replacements live in the same slot and count once.
-function buildSlots(rows) {
+export function buildSlots(rows) {
   const byId = Object.fromEntries(rows.map((c) => [c.id, c]));
   const childOf = {};
   for (const c of rows) if (c.replaces_id && byId[c.replaces_id]) childOf[c.replaces_id] = c;
@@ -84,7 +84,7 @@ export default function Codes() {
     try { const r = await api.post(`/codes/${pay.code.id}/pay`, { ...pay, code: undefined }); toast(`${t('saved')} · ${t('commission')}: ${money(r.commission)}`); setPay(null); changed(); } catch (e) { toastError(e); }
   };
   const act = async (url, confirmMsg) => { if (confirmMsg && !window.confirm(confirmMsg)) return; try { await api.post(url); toast(t('saved')); changed(); } catch (e) { toastError(e); } };
-  const del = async (c) => { if (!window.confirm(c.status === 'paid' ? t('confirm_delete_paid_code') : t('confirm_delete'))) return; await api.del('/codes/' + c.id); toast(t('deleted')); changed(); };
+  const del = async (c) => { if (!window.confirm(c.status === 'paid' ? t('confirm_delete_paid_code') : t('confirm_delete'))) return; await api.del('/codes/' + c.id); undoToast('codes', Number(c.id)); changed(); };
   const saveEdit = async () => { try { await api.put('/codes/' + editRow.id, editRow); setEditRow(null); changed(); } catch (e) { toastError(e); } };
   const doReplace = async () => { try { await api.post(`/codes/${replace.orig.id}/replace`, replace); toast(t('saved')); setReplace(null); changed(); } catch (e) { toastError(e); } };
   const openPay = (c) => setPay({ code: c, wallet_id: data.wallets.find((w) => !w.archived)?.id, date: today, commission_pct: pctOf(c), funding_wallet_id: null, funding_fee: '', fee: '', notes: '', uploads: [] });
@@ -199,7 +199,7 @@ export default function Codes() {
             <thead><tr><th>{t('marketer')}</th><th>{t('slots')}</th><th>{t('paid')}</th><th>{t('pending')}</th><th>{t('needs_replacement')}</th><th className="hide-m">{t('replacements')}</th><th>{t('paid_amount')}</th><th className="hide-m">{t('commission')}</th></tr></thead>
             <tbody>{summary.map((r) => (
               <tr key={r.id} className="clickable" onClick={() => setMFil(r.id === 'none' ? ['none'] : [r.id])}>
-                <td><b>{r.id === 'none' ? t('no_marketer') : mk[r.id]?.name}</b></td>
+                <td><b>{r.id === 'none' ? t('no_marketer') : mk[r.id]?.name}</b>{r.id !== 'none' && <Link className="btn sm ghost" title={t('statement')} onClick={(e) => e.stopPropagation()} to={`/marketers/${r.id}/statement${period.from ? `?from=${period.from}&to=${period.to || ''}` : ''}`} target="_blank">🧾 PDF</Link>}</td>
                 <td className="num"><b>{r.slots}</b></td><td className="num">{r.paid}</td><td className="num">{r.pending}</td>
                 <td className={`num ${r.needs ? 'warn' : ''}`}>{r.needs}</td><td className="num hide-m">{r.replacements}</td>
                 <td className="num">{money(r.paid_amount)}</td><td className="num pos hide-m">{money(r.commission)}</td>
@@ -273,6 +273,72 @@ export default function Codes() {
           </Field>
         </Modal>
       )}
+    </div>
+  );
+}
+
+// Printable statement for one marketer: every code slot, its replacements, payments and commission.
+export function MarketerStatement() {
+  const { id } = useParams();
+  const { data, toastError } = useApp();
+  const cs = data.settings.codes || {};
+  const m = (data.marketers || []).find((x) => String(x.id) === String(id));
+  const sp = new URLSearchParams(window.location.search);
+  const [period, setPeriod] = useState(sp.get('from') ? { period: 'custom', from: sp.get('from'), to: sp.get('to') || '' } : { period: 'all', from: '', to: '' });
+  const [rows, setRows] = useState(null);
+  useEffect(() => { api.get('/codes').then(setRows).catch(toastError); }, []); // eslint-disable-line
+  const pctOf = (c) => (c.commission_pct !== null && c.commission_pct !== undefined ? Number(c.commission_pct) : Number(cs.commission_pct ?? 10));
+  const slots = useMemo(() => buildSlots(rows || []).filter((s) => String(s.root.marketer_id) === String(id) && (!period.from || s.created >= period.from) && (!period.to || s.created <= period.to)), [rows, id, period]);
+  if (!m) return <Empty />;
+  const sum = { slots: slots.length, paid: 0, pending: 0, needs: 0, cancelled: 0, paid_amount: 0, pending_amount: 0, commission: 0 };
+  for (const s of slots) {
+    const a = Number(s.active.amount);
+    if (s.state === 'paid') { sum.paid++; sum.paid_amount += a; sum.commission += (a * pctOf(s.active)) / 100; }
+    else if (s.state === 'pending') { sum.pending++; sum.pending_amount += a; }
+    else if (s.state === 'needs_replacement') sum.needs++;
+    else sum.cancelled++;
+  }
+  const stateCls = { paid: 'pos', pending: '', needs_replacement: 'warn', cancelled: 'muted' };
+  return (
+    <div className="content" style={{ maxWidth: 900 }}>
+      <div className="row between no-print" style={{ marginBottom: 16 }}>
+        <PeriodPicker value={period} onChange={setPeriod} />
+        <button className="btn primary" onClick={() => window.print()}>🖨 {t('print_pdf')}</button>
+      </div>
+      <div className="card">
+        <div className="row between" style={{ marginBottom: 16 }}>
+          <div><h1>{t('statement')}: {m.name}</h1><div className="muted small">{t('marketer')}{m.phone ? ` · ${m.phone}` : ''} · {period.from ? `${fdate(period.from)} → ${fdate(period.to || todayStr())}` : t('p_all')}</div></div>
+          <div style={{ textAlign: 'end' }}><b>{data.settings.invoice_name || t('app_name')}</b><div className="tiny muted">{t('print_date')}: {fdate(todayStr())}</div></div>
+        </div>
+        {!rows ? <Empty text={t('loading')} /> : (
+          <>
+            <div className="kpi-row" style={{ marginBottom: 14 }}>
+              <div className="stat"><span className="label">{t('slots')}</span><span className="value num">{sum.slots}</span></div>
+              <div className="stat"><span className="label">{t('paid')}</span><span className="value num pos">{sum.paid}</span></div>
+              <div className="stat"><span className="label">{t('pending')}</span><span className="value num">{sum.pending}</span></div>
+              <div className="stat"><span className="label">{t('needs_replacement')}</span><span className="value num">{sum.needs}</span></div>
+              <div className="stat"><span className="label">{t('paid_amount')}</span><span className="value num">{money(sum.paid_amount)}</span></div>
+              <div className="stat"><span className="label">{t('commission')}</span><span className="value num pos">{money(sum.commission)}</span></div>
+            </div>
+            <table className="tbl">
+              <thead><tr><th>#</th><th>{t('code')}</th><th>{t('date')}</th><th>{t('amount')}</th><th>{t('status')}</th><th>{t('commission')}</th></tr></thead>
+              <tbody>
+                {slots.map((s, i) => (
+                  <tr key={s.id}>
+                    <td className="muted">{i + 1}</td>
+                    <td><b className="num" dir="ltr">{s.active.code}</b>{s.chain.length > 1 && <div className="tiny muted">{t('replacements')}: <span dir="ltr">{s.chain.slice(0, -1).map((c) => c.code).join(' → ')}</span></div>}{s.active.notes && <div className="tiny muted">{s.active.notes}</div>}</td>
+                    <td className="nowrap small">{fdate(s.created)}{s.active.paid_at && <div className="tiny muted">{t('paid')}: {fdate(String(s.active.paid_at).slice(0, 10))}</div>}</td>
+                    <td className="num">{money(Number(s.active.amount))}</td>
+                    <td className={`small ${stateCls[s.state] || ''}`}>{t(s.state)}</td>
+                    <td className="num pos">{s.state === 'paid' ? money((Number(s.active.amount) * pctOf(s.active)) / 100) : ''}</td>
+                  </tr>
+                ))}
+                <tr><td colSpan={3}><b>{t('total')}</b></td><td className="num"><b>{money(sum.paid_amount + sum.pending_amount)}</b></td><td></td><td className="num pos"><b>{money(sum.commission)}</b></td></tr>
+              </tbody>
+            </table>
+          </>
+        )}
+      </div>
     </div>
   );
 }

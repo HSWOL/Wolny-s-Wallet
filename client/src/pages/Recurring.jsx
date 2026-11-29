@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money, fdate } from '../util';
 import { Empty, Seg } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -16,7 +16,7 @@ export default function Recurring() {
   const today = data.today;
   const days = (d) => Math.round((new Date(d) - new Date(today)) / 86400000);
   const skip = async (r) => { try { await api.post(`/recurring/${r.id}/skip`); toast(t('saved')); changed(); } catch (e) { toastError(e); } };
-  const del = async (r) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/recurring/' + r.id); toast(t('deleted')); changed(); };
+  const del = async (r) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/recurring/' + r.id); undoToast('recurring', Number(r.id)); changed(); };
   const list = (rows || []).filter((r) => fil === 'all' || (fil === 'due' && days(r.next_due) <= r.remind_days_before && r.active) || (fil === 'inactive' && !r.active)).sort((a, b) => (a.next_due < b.next_due ? -1 : 1));
   return (
     <>

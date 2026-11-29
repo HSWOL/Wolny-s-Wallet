@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { Field, Seg, EntitySelect, CategorySelect, Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
 import { fdatetime } from '../util';
+import { startRegistration } from '@simplewebauthn/browser';
+import { bioLabel } from '../components/LockScreen';
 
 const TABS = ['general', 'currencies', 'tags', 'payment_methods', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
 
@@ -85,7 +87,7 @@ function Tags() {
   const { data, changed, toast } = useApp();
   const nav = useNavigate();
   const [form, setForm] = useState(null);
-  const del = async (tg) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/tags/' + tg.id); toast(t('deleted')); changed(); };
+  const del = async (tg) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/tags/' + tg.id); undoToast('tags', Number(tg.id)); changed(); };
   return (
     <div className="card" style={{ maxWidth: 640 }}>
       <div className="row between" style={{ marginBottom: 10 }}><div className="small muted">{t('tags_hint')}</div><button className="btn primary" onClick={() => setForm({})}>+ {t('add')}</button></div>
@@ -126,7 +128,7 @@ function CodesSettings() {
 function Marketers() {
   const { data, changed, toast } = useApp();
   const [form, setForm] = useState(null);
-  const del = async (m) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/marketers/' + m.id); toast(t('deleted')); changed(); };
+  const del = async (m) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/marketers/' + m.id); undoToast('marketers', Number(m.id)); changed(); };
   return (
     <div className="col" style={{ gap: 8 }}>
       <div className="row between"><h3>{t('marketers')}</h3><button className="btn primary sm" onClick={() => setForm({})}>+ {t('add')}</button></div>
@@ -146,7 +148,7 @@ function PaymentMethods() {
   const { data, changed, toast, toastError } = useApp();
   const [form, setForm] = useState(null);
   const list = data.payment_methods || [];
-  const del = async (m) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/payment_methods/' + m.id); toast(t('deleted')); changed(); };
+  const del = async (m) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/payment_methods/' + m.id); undoToast('payment_methods', Number(m.id)); changed(); };
   const move = async (i, d) => {
     const a = [...list]; const j = i + d; if (j < 0 || j >= a.length) return;
     [a[i], a[j]] = [a[j], a[i]];
@@ -179,6 +181,7 @@ function DashboardSettings() {
   const save = async () => { await saveSettings({ dashboard: { ...cfg, wallets: cfg.wallets.length ? cfg.wallets : 'all' } }); toast(t('saved')); };
   const toggleW = (id) => setCfg({ ...cfg, wallets: cfg.wallets.includes(id) ? cfg.wallets.filter((x) => x !== id) : [...cfg.wallets, id] });
   return (
+    <div className="col" style={{ gap: 16 }}>
     <div className="card col" style={{ gap: 14, maxWidth: 640 }}>
       <div className="small muted">{t('dashboard_hint')}</div>
       <Field label={t('include_wallets')}>
@@ -190,6 +193,24 @@ function DashboardSettings() {
       <label className="check"><input type="checkbox" checked={!!cfg.include_receivables} onChange={(e) => setCfg({ ...cfg, include_receivables: e.target.checked })} />{t('include_receivables')}</label>
       <label className="check"><input type="checkbox" checked={!!cfg.include_payables} onChange={(e) => setCfg({ ...cfg, include_payables: e.target.checked })} />{t('include_payables')}</label>
       <SaveBar onSave={save} />
+    </div>
+    <Shortcuts />
+    </div>
+  );
+}
+
+function Shortcuts() {
+  const { data, toast } = useApp();
+  const origin = window.location.origin;
+  const list = [['🧾', t('t_expense'), '/?add=expense'], ['💵', t('t_income'), '/?add=income'], ['🤝', t('r_debts'), '/?add=lend'], ['🏦', t('ts_save_in'), '/?add=save_in'], ...(data.settings.favorites || []).map((f) => ['⭐', f.name, `/?fav=${f.id}`])];
+  const copy = async (u) => { try { await navigator.clipboard.writeText(u); toast(t('copied')); } catch { window.prompt('', u); } };
+  return (
+    <div className="card col" style={{ gap: 12, maxWidth: 640 }}>
+      <h3>📲 {t('shortcuts')}</h3>
+      <div className="small muted">{t('shortcuts_hint')}</div>
+      {list.map(([ico, name, path]) => (
+        <div key={path} className="row between small"><span>{ico} {name}</span><button className="btn sm" onClick={() => copy(origin + path)}>⧉ {t('copy_link')}</button></div>
+      ))}
     </div>
   );
 }
@@ -258,6 +279,7 @@ function NotificationSettings() {
       {tog('weekly_summary', 'n_weekly')}
       {tog('monthly_summary', 'n_monthly')}
       {tog('backup_reminder', 'n_backup', numIn('backup_every_days', 'n_backup_days'))}
+      {tog('certificate', 'n_certificate', numIn('certificate_days', 'n_cert_days'))}
       {tog('goal_deadline', 'n_goal')}
       <div className="small muted" style={{ marginTop: 8 }}>{t('per_item_hint')}</div>
       <SaveBar onSave={save} />
@@ -272,12 +294,64 @@ function Security() {
     try { await api.post('/auth/password', f); toast(t('saved')); setF({ ...f, current: '', password: '' }); refresh(); } catch (e) { toastError(e); }
   };
   return (
+    <div className="col" style={{ gap: 16 }}>
+    <AppLock />
     <div className="card col" style={{ gap: 14, maxWidth: 480 }}>
       <h3>{t('change_password')}</h3>
       <Field label={t('username')}><input className="input" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
       <Field label={t('new_password')}><input type="password" className="input" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
       <Field label={t('current_password')}><input type="password" className="input" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
       <SaveBar onSave={save} />
+    </div>
+    </div>
+  );
+}
+
+function AppLock() {
+  const { toast, toastError, refresh } = useApp();
+  const [st, setSt] = useState(null);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () => api.get('/lock/status').then(setSt).catch(toastError);
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  if (!st) return null;
+  const supported = !!window.PublicKeyCredential;
+  const cfg = async (patch) => { try { await api.put('/lock/config', patch); await load(); refresh(); toast(t('saved')); } catch (e) { toastError(e); } };
+  const savePin = async () => { try { await api.put('/lock/pin', { pin }); setPin(''); await load(); toast(t('saved')); } catch (e) { toastError(e); } };
+  const addBio = async () => {
+    setBusy(true);
+    try {
+      const opts = await api.post('/lock/register/options');
+      const response = await startRegistration({ optionsJSON: opts });
+      const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Device';
+      await api.post('/lock/register/verify', { response, name });
+      await load(); toast(t('saved'));
+    } catch (e) { if (e?.name !== 'NotAllowedError') toastError(e); } finally { setBusy(false); }
+  };
+  const delCred = async (id) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/lock/credentials/' + encodeURIComponent(id)); load(); };
+  return (
+    <div className="card col" style={{ gap: 14, maxWidth: 480 }}>
+      <h3>🔒 {t('app_lock')}</h3>
+      <div className="small muted">{t('app_lock_hint')}</div>
+      <Field label={st.has_pin ? t('change_pin') : t('set_pin')}>
+        <div className="row" style={{ gap: 8 }}>
+          <input className="input" type="password" inputMode="numeric" pattern="[0-9]*" maxLength={8} autoComplete="off" placeholder="••••" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+          <button className="btn" disabled={pin.length < 4} onClick={savePin}>{t('save')}</button>
+        </div>
+      </Field>
+      <label className="check"><input type="checkbox" checked={!!st.enabled} disabled={!st.has_pin} onChange={(e) => cfg({ enabled: e.target.checked })} />{t('lock_enable')}{!st.has_pin && <span className="tiny muted"> ({t('pin_required')})</span>}</label>
+      <Field label={t('lock_after')}>
+        <select className="input" value={st.timeout_min} onChange={(e) => cfg({ timeout_min: Number(e.target.value) })}>
+          {[1, 5, 15, 30, 60].map((m) => <option key={m} value={m}>{m} {t('minutes')}</option>)}
+        </select>
+      </Field>
+      <label className="check"><input type="checkbox" checked={!!st.privacy_on_open} onChange={(e) => cfg({ privacy_on_open: e.target.checked })} />🙈 {t('privacy_on_open')}</label>
+      <div className="col" style={{ gap: 8 }}>
+        <b className="small">{bioLabel()}</b>
+        {st.credentials.map((c) => <div key={c.id} className="row between small"><span>✅ {c.name} <span className="muted">· {fdatetime(c.created_at)}</span></span><button className="btn sm ghost" onClick={() => delCred(c.id)}>✕</button></div>)}
+        {supported ? <button className="btn" disabled={busy || !st.has_pin} onClick={addBio}>+ {t('add_biometric')} ({t('this_device')})</button> : <div className="tiny muted">{t('bio_unsupported')}</div>}
+        <div className="tiny muted">{t('bio_hint')}</div>
+      </div>
     </div>
   );
 }

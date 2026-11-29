@@ -5,6 +5,9 @@ import { t } from './i18n';
 import { api } from './api';
 import TxForm from './components/TxForm';
 import Login from './pages/Login';
+import LockScreen from './components/LockScreen';
+import { favPrefill } from './components/Favorites';
+import { clearOfflineData } from './offline';
 import Dashboard from './pages/Dashboard';
 import Transactions from './pages/Transactions';
 import { Wallets, WalletDetail } from './pages/Wallets';
@@ -15,7 +18,7 @@ import { Investments, InvestmentDetail } from './pages/Investments';
 import { Savings, SavingDetail } from './pages/Savings';
 import { TagDetail } from './pages/Tags';
 import Recurring from './pages/Recurring';
-import Codes from './pages/Codes';
+import Codes, { MarketerStatement } from './pages/Codes';
 import Duplicates from './pages/Duplicates';
 import Reports from './pages/Reports';
 import Goals from './pages/Goals';
@@ -47,7 +50,7 @@ const NAV = [
 function Sidebar({ open, onNav }) {
   const { data, setAuthed } = useApp();
   const b = data?.badges || {};
-  const logout = async () => { await api.post('/auth/logout'); setAuthed(false); };
+  const logout = async () => { await api.post('/auth/logout').catch(() => {}); clearOfflineData(); setAuthed(false); };
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`}>
       <div className="brand"><img src="/icon.svg" alt="" />{t('app_name')}</div>
@@ -91,29 +94,38 @@ function Topbar({ onMenu }) {
 }
 
 export default function App() {
-  const { authed, data, openTx, txModal, refresh } = useApp();
+  const { authed, locked, data, openTx, txModal, refresh, offline, queued } = useApp();
   const [menu, setMenu] = useState(false);
   const loc = useLocation();
   const [sp, setSp] = useSearchParams();
   useEffect(() => { setMenu(false); }, [loc.pathname]);
-  useEffect(() => { if (data && sp.get('add') === '1') { openTx(); sp.delete('add'); setSp(sp, { replace: true }); } }, [data]); // eslint-disable-line
   useEffect(() => {
-    const h = () => document.visibilityState === 'visible' && authed && refresh();
+    if (!data) return;
+    const add = sp.get('add'), fav = sp.get('fav');
+    if (!add && !fav) return;
+    if (fav) { const f = (data.settings.favorites || []).find((x) => String(x.id) === fav); if (f) openTx(favPrefill(f)); }
+    else openTx(add === '1' ? {} : { type: add });
+    sp.delete('add'); sp.delete('fav'); setSp(sp, { replace: true });
+  }, [data]); // eslint-disable-line
+  useEffect(() => {
+    const h = () => document.visibilityState === 'visible' && authed && !locked && refresh();
     document.addEventListener('visibilitychange', h);
     return () => document.removeEventListener('visibilitychange', h);
-  }, [authed, refresh]);
+  }, [authed, locked, refresh]);
 
   if (authed === null) return <div className="login-wrap"><div className="muted">{t('loading')}</div></div>;
   if (!authed) return <Login />;
+  if (locked) return <LockScreen />;
   if (!data) return <div className="login-wrap"><div className="muted">{t('loading')}</div></div>;
   const printView = loc.pathname.endsWith('/statement');
-  if (printView) return <Routes><Route path="/people/:id/statement" element={<PersonStatement />} /></Routes>;
+  if (printView) return <Routes><Route path="/people/:id/statement" element={<PersonStatement />} /><Route path="/marketers/:id/statement" element={<MarketerStatement />} /></Routes>;
 
   return (
     <div className="app">
       <Sidebar open={menu} onNav={() => setMenu(false)} />
       {menu && <div className="backdrop" onClick={() => setMenu(false)} />}
       <div className="main">
+        {(offline || queued > 0) && <div className={`offline-bar ${offline ? '' : 'sync'}`}>{offline ? `📴 ${t('offline_mode')}` : `☁️ ${t('syncing')}`}{queued > 0 && ` · ${queued} ${t('queued_tx')}`}</div>}
         <Topbar onMenu={() => setMenu(true)} />
         <main className="content">
           <Routes>

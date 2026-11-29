@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { api, qs } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money, fdate, todayStr, periodRange } from '../util';
 import { Money, Empty, Seg, PeriodPicker } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -77,7 +77,7 @@ export function PersonDetail() {
   if (!p) return <Empty />;
   const del = async () => {
     if (!window.confirm(t('confirm_delete'))) return;
-    try { await api.del('/people/' + id); toast(t('deleted')); await changed(); nav('/people'); } catch (e) { toastError(e); }
+    try { await api.del('/people/' + id); undoToast('people', Number(id)); await changed(); nav('/people'); } catch (e) { toastError(e); }
   };
   return (
     <div className="col" style={{ gap: 16 }}>

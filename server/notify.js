@@ -48,7 +48,9 @@ const T = {
     code_exp: (c, d) => [`كود قرب ينتهي: ${c}`, `تاريخ الانتهاء ${d} ولسه متدفعش.`],
     code_expired: (c, d) => [`كود عدى تاريخه: ${c}`, `انتهى ${d}. علّمه منتهي وضيف بديل له.`],
     weekly: (i, e) => ['ملخص الأسبوع', `الدخل ${i} • المصروف ${e}`],
-    monthly: (i, e) => ['ملخص الشهر', `الدخل ${i} • المصروف ${e}`],
+    monthly: (m, i, e, n, top, rate) => [`ملخص شهر ${m}`, `الدخل ${i} • المصروف ${e} • الصافي ${n}${rate !== null ? ` • ادخرت ${rate}%` : ''}${top ? `\nأكتر بنود: ${top}` : ''}`],
+    cert_mature: (n, d) => [`شهادة قربت تستحق: ${n}`, `تاريخ الاستحقاق ${d}. قرر هتجددها ولا تسحبها.`],
+    cert_payout: (n, a) => [`عائد شهادة مستحق: ${n}`, `حوالي ${a}. افتحه وأكد استلامه كدخل.`],
     backup: () => ['وقت النسخة الاحتياطية', 'نزّل نسخة احتياطية من الإعدادات عشان بياناتك تفضل في أمان.'],
     goal: (g, d) => [`هدف ادخار قرب ميعاده: ${g}`, `آخر ميعاد ${d}.`],
   },
@@ -67,13 +69,28 @@ const T = {
     code_exp: (c, d) => [`Code expiring soon: ${c}`, `Expires ${d} and is still unpaid.`],
     code_expired: (c, d) => [`Code past its date: ${c}`, `Expired ${d}. Mark it expired and add a replacement.`],
     weekly: (i, e) => ['Weekly summary', `Income ${i} • Expenses ${e}`],
-    monthly: (i, e) => ['Monthly summary', `Income ${i} • Expenses ${e}`],
+    monthly: (m, i, e, n, top, rate) => [`Summary for ${m}`, `Income ${i} • Expenses ${e} • Net ${n}${rate !== null ? ` • Saved ${rate}%` : ''}${top ? `\nTop: ${top}` : ''}`],
+    cert_mature: (n, d) => [`Certificate maturing: ${n}`, `Matures ${d}. Decide to renew or withdraw.`],
+    cert_payout: (n, a) => [`Certificate return due: ${n}`, `About ${a}. Open it and confirm it as income.`],
     backup: () => ['Time for a backup', 'Download a backup from Settings to keep your data safe.'],
     goal: (g, d) => [`Savings goal deadline near: ${g}`, `Deadline ${d}.`],
   },
 };
 
 function fmt(v, cur) { return `${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${cur}`; }
+
+// The payout day of a certificate (same day of month as its start date), if today is one.
+function certPayoutDue(sv, today) {
+  const step = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12 }[sv.payout];
+  if (!step || !sv.start_date) return null;
+  const st = String(sv.start_date).slice(0, 10);
+  if (today <= st || (sv.maturity_date && today > String(sv.maturity_date).slice(0, 10))) return null;
+  const [sy, sm, sd] = st.split('-').map(Number); const [y, m, d] = today.split('-').map(Number);
+  const months = (y - sy) * 12 + (m - sm);
+  if (months <= 0 || months % step) return null;
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return d === Math.min(sd, last) ? today : null;
+}
 
 let lastRun = 0;
 async function runChecks({ force = false } = {}) {
@@ -143,7 +160,7 @@ async function runChecks({ force = false } = {}) {
       for (const id of L.categoryTree(ctx, c.id)) spent += monthExp[id] || 0;
       const pct = Math.round((spent / Number(c.monthly_budget)) * 100);
       if (pct >= 100) await add('budget', t.budget_over(c.name, pct), `/categories/${c.id}`, `budget-over-${c.id}-${month}`);
-      else if (pct >= Number(cfg.budget_warn_pct ?? 90)) await add('budget', t.budget_warn(c.name, pct), `/categories/${c.id}`, `budget-warn-${c.id}-${month}`);
+      else if (pct >= Number(cfg.budget_warn_pct ?? 80)) await add('budget', t.budget_warn(c.name, pct), `/categories/${c.id}`, `budget-warn-${c.id}-${month}`);
     }
   }
   if (cfg.duplicates !== false) {
@@ -177,7 +194,15 @@ async function runChecks({ force = false } = {}) {
   if (cfg.monthly_summary !== false && today.endsWith('-01')) {
     const d = new Date(today + 'T00:00:00Z'); d.setUTCDate(0);
     const to = d.toISOString().slice(0, 10); const from = to.slice(0, 8) + '01';
-    await add('summary', t.monthly(...sumRange(from, to)), `/reports?from=${from}&to=${to}`, `monthly-${to.slice(0, 7)}`);
+    let inc = 0, ex = 0; const byCat = {};
+    for (const tx of ctx.txs) if (tx.date >= from && tx.date <= to) {
+      const e = L.effects(tx);
+      for (const x of e.income) inc += x.amount;
+      for (const x of e.expense) { ex += x.amount; const c = ctx.categories.find((k) => k.id === x.category_id); const top = c?.parent_id ? ctx.categories.find((k) => k.id === c.parent_id) : c; const nm = top?.name || '—'; byCat[nm] = (byCat[nm] || 0) + x.amount; }
+    }
+    const top = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${fmt(Math.round(v), base)}`).join('، ');
+    const rate = inc > 0 ? Math.round(((inc - ex) / inc) * 100) : null;
+    await add('summary', t.monthly(to.slice(0, 7), fmt(inc, base), fmt(ex, base), fmt(inc - ex, base), top, rate), `/reports?from=${from}&to=${to}`, `monthly-${to.slice(0, 7)}`);
   }
   if (cfg.backup_reminder !== false) {
     const last = s.last_backup || null;
@@ -191,6 +216,23 @@ async function runChecks({ force = false } = {}) {
     for (const g of goals) {
       const left = days(g.deadline, today);
       if (left >= 0 && left <= 7) await add('goal', t.goal(g.name, g.deadline), '/goals', `goal-${g.id}-${g.deadline}`);
+    }
+  }
+  if (cfg.certificate !== false) {
+    const ss = L.savingsStats(ctx);
+    for (const sv of ctx.savings || []) {
+      if (sv.kind !== 'certificate' || sv.archived) continue;
+      if (sv.maturity_date) {
+        const md = String(sv.maturity_date).slice(0, 10);
+        const left = days(md, today);
+        if (left >= 0 && left <= Number(cfg.certificate_days ?? 7)) await add('savings', t.cert_mature(sv.name, md), `/savings/${sv.id}`, `cert-mature-${sv.id}-${md}`);
+      }
+      const due = certPayoutDue(sv, today);
+      if (due && Number(sv.rate_pct) > 0) {
+        const per = { monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 }[sv.payout];
+        const amt = (Number(ss[sv.id]?.value || 0) * Number(sv.rate_pct)) / 100 / per;
+        if (amt > 0) await add('savings', t.cert_payout(sv.name, fmt(Math.round(amt * 100) / 100, base)), `/savings/${sv.id}?payout=1`, `cert-pay-${sv.id}-${due}`);
+      }
     }
   }
   if (created.length && cfg.push_enabled !== false) {

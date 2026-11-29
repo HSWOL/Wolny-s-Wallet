@@ -25,6 +25,9 @@ r.post('/auth/login', wrap(auth.login));
 r.post('/auth/logout', auth.logout);
 r.get('/health', wrap(async (req, res) => { const p = await require('./prices').getRaw().catch(() => ({})); res.json({ ok: true, prices: { status: p.status || null, updated_at: p.updated_at || null } }); }));
 r.use(wrap(auth.requireAuth));
+const applock = require('./applock');
+applock.routes(r);
+r.use(applock.requireUnlocked);
 r.get('/auth/me', (req, res) => res.json(req.user));
 r.post('/auth/password', wrap(auth.changePassword));
 
@@ -32,11 +35,11 @@ r.post('/auth/password', wrap(auth.changePassword));
 r.get('/settings', wrap(async (req, res) => res.json(await publicSettings())));
 async function publicSettings() {
   const s = await L.getSettings();
-  delete s.jwt_secret; delete s.vapid; delete s.seeded; delete s.gdrive;
+  delete s.jwt_secret; delete s.vapid; delete s.seeded; delete s.gdrive; delete s.applock;
   return s;
 }
 r.put('/settings', wrap(async (req, res) => {
-  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name'];
+  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites'];
   for (const [k, v] of Object.entries(req.body || {})) {
     if (!allowed.includes(k)) continue;
     await q('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, JSON.stringify(v)]);
@@ -52,7 +55,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
   const pb = L.personBalances(ctx);
   const inv = L.investmentStats(ctx);
   const s = ctx.settings;
-  delete s.jwt_secret; delete s.vapid; delete s.seeded; delete s.gdrive;
+  delete s.jwt_secret; delete s.vapid; delete s.seeded; delete s.gdrive; delete s.applock;
   const counts = {
     tx: {}, // per entity usage counts
   };
@@ -91,7 +94,7 @@ const ENTITIES = {
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
-  savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'color', 'notes', 'archived'],
+  savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'payout', 'start_date', 'payout_wallet_id', 'color', 'notes', 'archived'],
   goals: ['name', 'target', 'saved', 'wallet_id', 'savings_id', 'deadline', 'notes'],
   marketers: ['name', 'phone', 'active', 'notes'],
   payment_methods: ['name', 'active', 'sort'],
@@ -304,11 +307,15 @@ async function attachUploads(cq, txId, list) {
 }
 
 r.post('/transactions', wrap(async (req, res) => {
+  // offline queue: the same transaction can arrive twice if the first answer was lost
+  const cuid = req.body?.client_uid ? String(req.body.client_uid).slice(0, 40) : null;
+  if (cuid) { const ex = await one('SELECT id FROM transactions WHERE client_uid=?', [cuid]); if (ex) return res.json(await fullTx(ex.id)); }
   const settings = await L.getSettings();
   const v = await validateTx(req.body || {}, settings);
   if (v.error) return bad(res, v.error, v);
   const id = await dbtx(async (cq) => {
     const newId = await saveTx(cq, null, v);
+    if (cuid) await cq('UPDATE transactions SET client_uid=? WHERE id=?', [cuid, newId]);
     await attachUploads(cq, newId, req.body.uploads);
     if (v.t.recurring_id && req.body.advance_recurring !== false) {
       const rec = (await cq('SELECT * FROM recurring WHERE id=?', [v.t.recurring_id]))[0];
@@ -690,7 +697,7 @@ r.post('/gdrive/disconnect', wrap(async (req, res) => {
 
 // ---------- backup ----------
 const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews'];
-const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive'];
+const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive', 'applock'];
 async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };
   for (const t of BACKUP_TABLES) {
@@ -718,10 +725,10 @@ r.post('/restore', express.json({ limit: '200mb' }), wrap(async (req, res) => {
     const tables = [...BACKUP_TABLES, ...(data.tables.attachments ? ['attachments'] : [])];
     for (const t of tables) {
       if (!data.tables[t]) continue;
-      if (t === 'settings') await cq("DELETE FROM settings WHERE k NOT IN ('jwt_secret','vapid','gdrive')");
+      if (t === 'settings') await cq("DELETE FROM settings WHERE k NOT IN ('jwt_secret','vapid','gdrive','applock','lock')");
       else await cq(`DELETE FROM ${t}`);
       for (const row of data.tables[t]) {
-        if (t === 'settings' && ['jwt_secret', 'vapid', 'gdrive'].includes(row.k)) continue;
+        if (t === 'settings' && ['jwt_secret', 'vapid', 'gdrive', 'applock', 'lock'].includes(row.k)) continue;
         const rowData = { ...row };
         if (t === 'attachments' && rowData.data) rowData.data = Buffer.from(rowData.data, 'base64');
         const keys = Object.keys(rowData);

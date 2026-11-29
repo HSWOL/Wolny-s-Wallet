@@ -84,7 +84,9 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
       <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{SAVE_KINDS.map((x) => <option key={x} value={x}>{t('sk_' + x)}</option>)}</select></Field>
       {f.kind === 'fx' && <Field label={t('currency')}><select className="input" value={f.currency} onChange={(e) => set({ currency: e.target.value })}>{(data.settings.currencies || []).map((c) => c.code).filter((c) => c !== data.settings.base_currency && !c.startsWith('GOLD')).map((c) => <option key={c}>{c}</option>)}</select></Field>}
       {f.kind === 'gold' && <Field label={t('karat')}><select className="input" value={f.karat || 21} onChange={(e) => set({ karat: Number(e.target.value) })}>{[24, 22, 21, 18].map((k) => <option key={k} value={k}>{k}</option>)}</select></Field>}
-      {f.kind === 'certificate' && <>{text('rate_pct', t('rate_pct'), 'number')}{text('maturity_date', t('maturity_date'), 'date')}</>}
+      {f.kind === 'certificate' && <>{text('rate_pct', t('rate_pct'), 'number')}{text('start_date', t('start_date'), 'date')}{text('maturity_date', t('maturity_date'), 'date')}
+        <Field label={t('payout')}><select className="input" value={f.payout || ''} onChange={(e) => set({ payout: e.target.value || null })}><option value="">{t('payout_maturity')}</option>{['monthly', 'quarterly', 'semiannual', 'yearly'].map((x) => <option key={x} value={x}>{t('po_' + x)}</option>)}</select></Field>
+        {f.payout && <Field label={t('payout_wallet')}><WalletSelect value={f.payout_wallet_id} onChange={(v) => set({ payout_wallet_id: v })} emptyLabel={t('none')} /></Field>}</>}
       {color()}</div>
     {f.kind === 'fx' && !(data.settings.currencies || []).some((c) => c.code !== data.settings.base_currency && !c.code.startsWith('GOLD')) && <div className="notice small">{t('fx_need_currency')}</div>}
     {item && <label className="check"><input type="checkbox" checked={!!f.archived} onChange={(e) => set({ archived: e.target.checked })} />{t('archived')}</label>}

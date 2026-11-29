@@ -41,6 +41,7 @@ async function login(req, res) {
   attempts.delete(ip);
   const token = jwt.sign({ uid: u.id, v: u.password_hash.slice(-10) }, await getSecret(), { expiresIn: '30d' });
   res.cookie(COOKIE, token, cookieOpts(req));
+  await require('./applock').grant(req, res);
   res.json({ ok: true, username: u.username });
 }
 
@@ -60,6 +61,7 @@ async function requireAuth(req, res, next) {
 
 function logout(req, res) {
   res.clearCookie(COOKIE, { path: '/' });
+  res.clearCookie('ww_unlock', { path: '/' });
   res.json({ ok: true });
 }
 

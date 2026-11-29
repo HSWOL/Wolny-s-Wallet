@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money, fdate, fdatetime } from '../util';
 import { Empty, Modal, Field } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -15,6 +15,19 @@ const qtyText = (s) => {
   return null;
 };
 const kindText = (s) => `${t('sk_' + s.kind)}${s.kind === 'gold' ? ' ' + (s.karat || 21) : ''}${s.kind === 'certificate' && s.rate_pct ? ` · ${Number(s.rate_pct)}%` : ''}`;
+function nextPayout(s) {
+  const step = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12 }[s.payout];
+  if (!step || !s.start_date) return null;
+  const st = String(s.start_date).slice(0, 10); const today = new Date().toISOString().slice(0, 10);
+  const [y, m, d] = st.split('-').map(Number);
+  for (let k = step; k < 1200; k += step) {
+    const last = new Date(Date.UTC(y, m - 1 + k + 1, 0)).getUTCDate();
+    const dt = new Date(Date.UTC(y, m - 1 + k, Math.min(d, last))).toISOString().slice(0, 10);
+    if (s.maturity_date && dt > String(s.maturity_date).slice(0, 10)) return null;
+    if (dt >= today) return dt;
+  }
+  return null;
+}
 const plCls = (v) => (v > 0.004 ? 'pos' : v < -0.004 ? 'neg' : '');
 
 function PriceBoard() {
@@ -110,14 +123,22 @@ export function Savings() {
 
 export function SavingDetail() {
   const { id } = useParams();
-  const { maps, openTx, changed, toast, toastError } = useApp();
+  const { data, maps, openTx, changed, toast, toastError } = useApp();
   const nav = useNavigate();
+  const [sp, setSp] = useSearchParams();
   const [edit, setEdit] = useState(false);
   const s = maps.savings?.[id];
+  const per = { monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 }[s?.payout];
+  const payoutAmt = s && per && s.rate_pct ? Math.round(((Number(s.value || 0) * Number(s.rate_pct)) / 100 / per) * 100) / 100 : null;
+  const recordPayout = () => {
+    const cat = data.categories.find((c) => c.kind !== 'expense' && /عائد|interest|return/i.test(c.name));
+    openTx({ type: 'income', amount: payoutAmt || '', wallet_id: s.payout_wallet_id || undefined, category_id: cat?.id || null, notes: `${t('cert_return')} · ${s.name}` });
+  };
+  useEffect(() => { if (s && sp.get('payout') === '1') { recordPayout(); sp.delete('payout'); setSp(sp, { replace: true }); } }, [s?.id]); // eslint-disable-line
   if (!s) return <Empty />;
   const del = async () => {
     if (!window.confirm(t('confirm_delete'))) return;
-    try { await api.del('/savings/' + id); toast(t('deleted')); await changed(); nav('/savings'); } catch (e) { toastError(e); }
+    try { await api.del('/savings/' + id); undoToast('savings', Number(id)); await changed(); nav('/savings'); } catch (e) { toastError(e); }
   };
   const hasQty = ['gold', 'silver', 'fx'].includes(s.kind);
   const yearly = s.kind === 'certificate' && s.rate_pct ? (Number(s.value || 0) * Number(s.rate_pct)) / 100 : null;
@@ -128,6 +149,7 @@ export function SavingDetail() {
         <div className="row wrap">
           <button className="btn primary" onClick={() => openTx({ type: 'save_in', savings_id: s.id })}>🏦 {t('ts_save_in')}</button>
           <button className="btn" onClick={() => openTx({ type: 'save_out', savings_id: s.id })}>🏧 {t('ts_save_out')}</button>
+          {s.kind === 'certificate' && <button className="btn" onClick={recordPayout}>💰 {t('record_return')}</button>}
           <button className="btn" onClick={() => setEdit(true)}>✎</button>
           <button className="btn danger" onClick={del}>🗑</button>
         </div>
@@ -142,6 +164,7 @@ export function SavingDetail() {
         <div className="card stat"><span className="label">{t('deposited')}</span><span className="value num">{money(s.deposited || 0)}</span></div>
         <div className="card stat"><span className="label">{t('withdrawn')}</span><span className="value num">{money(s.withdrawn || 0)}</span></div>
         {yearly !== null && <div className="card stat"><span className="label">{t('certificate_interest')}</span><span className="value num pos">{money(yearly)}</span></div>}
+        {payoutAmt !== null && <div className="card stat"><span className="label">{t('po_' + s.payout)}</span><span className="value num pos">{money(payoutAmt)}</span>{nextPayout(s) && <span className="tiny muted">{t('next_payout')}: {fdate(nextPayout(s))}</span>}</div>}
       </div>
       {s.notes && <div className="card small">{s.notes}</div>}
       <TxList preset={{ savings_id: s.id }} lock={{ savings_id: true }} title={t('transactions')} exportName={`savings-${s.name}`} />

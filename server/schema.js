@@ -261,7 +261,7 @@ const DEFAULT_SETTINGS = {
     debt_due_days_before: 2,
     low_balance: true,
     budget_exceeded: true,
-    budget_warn_pct: 90,
+    budget_warn_pct: 80,
     duplicates: true,
     pending_codes: true,
     pending_codes_days: 7,
@@ -272,6 +272,8 @@ const DEFAULT_SETTINGS = {
     backup_reminder: true,
     backup_every_days: 14,
     goal_deadline: true,
+    certificate: true,
+    certificate_days: 7,
   },
 };
 
@@ -286,6 +288,10 @@ const COLUMNS = [
   ['transactions', 'savings_id', 'INT DEFAULT NULL'],
   ['transactions', 'quantity', 'DECIMAL(18,4) DEFAULT NULL'],
   ['goals', 'savings_id', 'INT DEFAULT NULL'],
+  ['transactions', 'client_uid', 'VARCHAR(40) DEFAULT NULL'],
+  ['savings', 'payout', "VARCHAR(16) DEFAULT NULL"],
+  ['savings', 'start_date', 'DATE DEFAULT NULL'],
+  ['savings', 'payout_wallet_id', 'INT DEFAULT NULL'],
 ];
 
 async function migrate() {
@@ -312,6 +318,8 @@ async function migrate() {
   if (nrow) {
     const cur = JSON.parse(nrow.v);
     const merged = { ...DEFAULT_SETTINGS.notifications, ...cur };
+    const b80 = await one("SELECT v FROM settings WHERE k='mig_budget80'");
+    if (!b80) { if (Number(merged.budget_warn_pct) === 90) merged.budget_warn_pct = 80; await q("INSERT INTO settings (k,v) VALUES ('mig_budget80','true')"); }
     if (JSON.stringify(merged) !== JSON.stringify(cur)) await q("UPDATE settings SET v=? WHERE k='notifications'", [JSON.stringify(merged)]);
   }
   // settings defaults

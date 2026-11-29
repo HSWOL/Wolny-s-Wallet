@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, qs } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { money, fdate, periodRange } from '../util';
 import { Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -20,7 +20,7 @@ export default function Goals() {
     api.get('/reports' + qs({ ...p, group: 'month' })).then(setRep);
   }, [version]);
   const wb = Object.fromEntries(data.wallets.map((w) => [w.id, w.balance]));
-  const del = async (g) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/goals/' + g.id); toast(t('deleted')); changed(); };
+  const del = async (g) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/goals/' + g.id); undoToast('goals', Number(g.id)); changed(); };
   const noBudget = data.categories.filter((c) => c.kind !== 'income' && !c.parent_id && !(Number(c.monthly_budget) > 0));
   return (
     <div className="col" style={{ gap: 16 }}>

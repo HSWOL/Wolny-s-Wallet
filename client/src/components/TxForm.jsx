@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { fileToDataUrl, fdatetime, money, todayStr, nowTimeStr } from '../util';
 import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox } from './ui';
 import InvoiceModal from './InvoiceModal';
 import EntityForm from './EntityForm';
+import { FAV_FIELDS } from './Favorites';
+import { enqueue, isNetErr, uid } from '../offline';
 
 const MAIN = ['expense', 'income', 'transfer'];
 const DEBT = ['lend', 'borrow', 'repay_in', 'repay_out'];
@@ -20,7 +22,7 @@ const blank = () => ({
 });
 
 export default function TxForm() {
-  const { data, maps, version, txModal, closeTx, changed, toast, toastError } = useApp();
+  const { data, maps, version, txModal, closeTx, changed, toast, toastError, saveSettings } = useApp();
   const editing = txModal?.id;
   const [f, setF] = useState(null);
   const [orig, setOrig] = useState(null);
@@ -48,7 +50,7 @@ export default function TxForm() {
       const p = txModal.prefill || {};
       const defWallet = data.wallets.find((w) => !w.archived)?.id || null;
       setOrig(null);
-      setF({ ...blank(), wallet_id: defWallet, ...p, amount: p.amount ? String(p.amount) : '' });
+      setF({ ...blank(), wallet_id: defWallet, ...p, amount: p.amount ? String(p.amount) : '', client_uid: uid() });
       setUseSplit(false); setUseFunding(false); setMore(!!p.reference_no);
     }
   }, [txModal]); // eslint-disable-line
@@ -101,15 +103,29 @@ export default function TxForm() {
       };
       delete body.attachment_list; delete body.history;
       if (editing) await api.put('/transactions/' + editing, body);
-      else await api.post('/transactions', body);
+      else {
+        body.client_uid = f.client_uid || uid();
+        try { await api.post('/transactions', body); }
+        catch (e) {
+          if (!isNetErr(e)) throw e;
+          enqueue(body); toast('📴 ' + t('saved_offline')); closeTx(); return;
+        }
+      }
       toast(t('saved'));
       closeTx();
       changed();
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
+  const addFav = async () => {
+    const def = maps.categories[f.category_id]?.name || maps.people[f.person_id]?.name || maps.savings?.[f.savings_id]?.name || f.notes || t('t_' + f.type);
+    const name = window.prompt(t('fav_name'), def);
+    if (!name) return;
+    const fav = { id: Date.now(), name: name.slice(0, 40) };
+    for (const k of FAV_FIELDS) if (f[k] !== undefined && f[k] !== null && f[k] !== '' && !(Array.isArray(f[k]) && !f[k].length)) fav[k] = f[k];
+    try { await saveSettings({ favorites: [...(data.settings.favorites || []), fav] }); toast('⭐ ' + t('fav_added')); } catch (e) { toastError(e); }
+  };
   const remove = async () => {
-    if (!window.confirm(t('confirm_delete'))) return;
-    try { await api.del('/transactions/' + editing); toast(t('deleted')); closeTx(); changed(); } catch (e) { toastError(e); }
+    try { await api.del('/transactions/' + editing); undoToast('transactions', Number(editing)); closeTx(); changed(); } catch (e) { toastError(e); }
   };
   const removeAttachment = async (id) => {
     if (!window.confirm(t('confirm_delete'))) return;
@@ -127,6 +143,7 @@ export default function TxForm() {
     <Modal title={editing ? t('edit') : t('add_tx')} onClose={closeTx} footer={<>
       {editing && <button className="btn danger" onClick={remove} style={{ marginInlineEnd: 'auto' }}>🗑 {t('delete')}</button>}
       {editing && orig?.person_id && <button className="btn" onClick={() => setInvoice(true)}>🧾 {t('invoice')}</button>}
+      <button className="btn" title={t('add_favorite')} onClick={addFav}>⭐</button>
       <button className="btn" onClick={closeTx}>{t('cancel')}</button>
       <button className="btn primary" disabled={busy} onClick={submit}>{t('save')}</button>
     </>}>

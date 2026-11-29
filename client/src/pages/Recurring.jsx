@@ -8,11 +8,13 @@ import EntityForm from '../components/EntityForm';
 import { payRecurring } from './Dashboard';
 
 export default function Recurring() {
-  const { data, maps, openTx, version, changed, toast, toastError } = useApp();
+  const { data, maps, openTx, version, changed, toast, toastError, saveSettings } = useApp();
   const [rows, setRows] = useState(null);
   const [form, setForm] = useState(null);
   const [fil, setFil] = useState('all');
-  useEffect(() => { api.get('/recurring').then(setRows).catch(toastError); }, [version]); // eslint-disable-line
+  const [subs, setSubs] = useState([]);
+  useEffect(() => { api.get('/recurring').then(setRows).catch(toastError); api.get('/subscriptions/suggest').then(setSubs).catch(() => {}); }, [version]); // eslint-disable-line
+  const dismiss = async (x) => { try { await saveSettings({ subs_dismissed: [...(data.settings.subs_dismissed || []), x.merchant_id] }); setSubs((l) => l.filter((y) => y.merchant_id !== x.merchant_id)); } catch (e) { toastError(e); } };
   const today = data.today;
   const days = (d) => Math.round((new Date(d) - new Date(today)) / 86400000);
   const skip = async (r) => { try { await api.post(`/recurring/${r.id}/skip`); toast(t('saved')); changed(); } catch (e) { toastError(e); } };
@@ -44,6 +46,21 @@ export default function Recurring() {
           {inM > 0 && <div className="card stat"><span className="label">{t('rec_monthly_in')}</span><span className="value num pos">{money(inM)}</span></div>}
         </div>
       )}
+      {subs.length > 0 && (
+        <div className="card" style={{ marginBottom: 12, borderInlineStart: '4px solid var(--accent)' }}>
+          <h3 style={{ marginBottom: 4 }}>💡 {t('subs_found')}</h3>
+          <div className="tiny muted" style={{ marginBottom: 8 }}>{t('subs_hint')}</div>
+          {subs.map((x) => (
+            <div key={x.merchant_id} className="row between wrap" style={{ padding: '6px 0', borderTop: '1px solid var(--border)' }}>
+              <span>🏪 <b>{x.name}</b> · <span className="num">{money(x.amount)}</span> <span className="tiny muted">· {x.months} {t('months')} · {t('next')}: {fdate(x.next_due)}</span></span>
+              <span className="row" style={{ gap: 6 }}>
+                <button className="btn sm primary" onClick={() => setForm({ preset: { name: x.name, type: 'expense', amount: x.amount, wallet_id: x.wallet_id, category_id: x.category_id, next_due: x.next_due, frequency: 'monthly', notes: t('subs_note') } })}>+ {t('subs_add')}</button>
+                <button className="btn sm ghost" onClick={() => dismiss(x)}>{t('subs_dismiss')}</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ marginBottom: 12 }}><Seg value={fil} onChange={setFil} options={[{ value: 'all', label: t('all') }, { value: 'due', label: t('due_items') }, { value: 'inactive', label: t('closed') }]} /></div>
       <div className="card">
         {!rows ? <Empty text={t('loading')} /> : !list.length ? <Empty /> : list.map((r) => {
@@ -73,7 +90,7 @@ export default function Recurring() {
           );
         })}
       </div>
-      {form && <EntityForm entity="recurring" item={form.id ? form : null} onClose={() => setForm(null)} />}
+      {form && <EntityForm entity="recurring" item={form.id ? form : null} preset={form.preset || {}} onClose={() => setForm(null)} />}
     </>
   );
 }

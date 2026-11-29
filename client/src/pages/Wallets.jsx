@@ -3,11 +3,12 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { t } from '../i18n';
 import { useApp, undoToast } from '../store';
-import { money } from '../util';
+import { money, fdate } from '../util';
 import { Money, Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
 import TxList from '../components/TxList';
 import EntityReport from '../components/EntityReport';
+import CreditCard from '../components/CreditCard';
 
 export function Wallets() {
   const { data, base } = useApp();
@@ -16,18 +17,26 @@ export function Wallets() {
   const rate = (c) => (c === base ? 1 : Number((data.settings.currencies || []).find((x) => x.code === c)?.rate || 1));
   const active = data.wallets.filter((w) => !w.archived);
   const archived = data.wallets.filter((w) => w.archived);
-  const total = active.reduce((a, w) => a + w.balance * rate(w.currency), 0);
+  const isCC = (w) => w.type === 'credit_card';
+  const total = active.filter((w) => !isCC(w)).reduce((a, w) => a + w.balance * rate(w.currency), 0);
+  const ccUsed = active.filter(isCC).reduce((a, w) => a + Math.max(0, -w.balance) * rate(w.currency), 0);
   const card = (w) => (
     <div key={w.id} className="card clickable" onClick={() => nav('/wallets/' + w.id)} style={{ borderTop: `4px solid ${w.color || 'var(--accent)'}` }}>
       <div className="row between"><b>{w.name}</b><span className="chip">{t('w_' + w.type)}</span></div>
-      <div className="num" style={{ fontSize: '1.4rem', fontWeight: 700, margin: '10px 0 4px' }}><Money v={w.balance} cur={w.currency} /></div>
+      {isCC(w) ? (() => { const c = data.cards?.[w.id] || {}; const pct = c.limit ? Math.min(100, Math.round((c.used / c.limit) * 100)) : 0; return (<>
+        <div className="num neg" style={{ fontSize: '1.4rem', fontWeight: 700, margin: '10px 0 4px' }}>{money(c.used || 0, w.currency)}</div>
+        {c.limit ? <><div className="cc-bar"><span style={{ width: pct + '%', background: pct > 80 ? 'var(--neg)' : 'var(--accent)' }} /></div>
+          <div className="small muted">{t('cc_available')}: <b className="num pos">{money(c.available || 0, w.currency)}</b></div></> : null}
+        {c.due > 0 && <div className={`small ${c.overdue ? 'neg' : 'muted'}`}>{c.overdue ? '⚠️ ' + t('cc_overdue') : t('cc_due')}: {money(c.due, w.currency)} · {fdate(c.due_date)}</div>}
+        {c.bonus_balance > 0 && <div className="small muted">🎁 {money(c.bonus_balance, w.currency)}</div>}
+      </>); })() : <div className="num" style={{ fontSize: '1.4rem', fontWeight: 700, margin: '10px 0 4px' }}><Money v={w.balance} cur={w.currency} /></div>}
       <div className="small muted">{w.tx_count} {t('transactions')}{w.low_balance !== null && w.balance < w.low_balance ? <span className="neg"> · ⚠ {t('low_balance')}</span> : ''}</div>
     </div>
   );
   return (
     <>
       <div className="page-head">
-        <div><h1>{t('wallets')}</h1><div className="sub">{t('total')}: <b className="num">{money(total)}</b></div></div>
+        <div><h1>{t('wallets')}</h1><div className="sub">{t('total')}: <b className="num">{money(total)}</b>{ccUsed > 0 && <> · {t('cc_used_cards')}: <b className="num neg">{money(ccUsed)}</b></>}</div></div>
         <div className="row"><button className="btn" onClick={() => nav('/transactions')}>🧾</button><button className="btn primary" onClick={() => setForm({})}>+ {t('add')}</button></div>
       </div>
       {!active.length && <Empty />}
@@ -60,12 +69,12 @@ export function WalletDetail() {
           <button className="btn danger" onClick={del}>🗑</button>
         </div>
       </div>
-      <div className="kpi-row">
+      {w.type === 'credit_card' ? <CreditCard w={w} /> : <div className="kpi-row">
         <div className="card stat"><span className="label">{t('balance')}</span><span className="value num"><Money v={w.balance} cur={w.currency} /></span></div>
         <div className="card stat"><span className="label">{t('opening_balance')}</span><span className="value num">{money(w.opening_balance, w.currency)}</span></div>
         <div className="card stat"><span className="label">{t('transactions')}</span><span className="value num">{w.tx_count}</span></div>
         {w.low_balance !== null && <div className="card stat"><span className="label">{t('low_balance')}</span><span className="value num">{money(w.low_balance, w.currency)}</span></div>}
-      </div>
+      </div>}
       {w.notes && <div className="card small">{w.notes}</div>}
       <EntityReport filter={{ wallet_id: w.id }} kind="wallet" walletId={w.id} />
       <TxList preset={{ wallet_id: w.id }} lock={{ wallet_id: true }} walletId={w.id} title={t('transactions')} exportName={`wallet-${w.name}`} />

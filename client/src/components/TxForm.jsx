@@ -9,6 +9,7 @@ import EntityForm from './EntityForm';
 import ReturnPreview from './ReturnPreview';
 import { FAV_FIELDS } from './Favorites';
 import { enqueue, isNetErr, uid } from '../offline';
+import { parseSms } from '../sms';
 
 const MAIN = ['expense', 'income', 'transfer'];
 const DEBT = ['lend', 'borrow', 'repay_in', 'repay_out'];
@@ -20,6 +21,7 @@ const blank = () => ({
   type: 'expense', amount: '', date: todayStr(), wallet_id: null, to_wallet_id: null, to_amount: '', person_id: null, category_id: null,
   investment_id: null, income_target: 'wallet', fee: '', fee_mode: 'debt', funding_wallet_id: null, funding_fee: '', reference_no: '', notes: '',
   due_date: '', tag_ids: [], splits: [], recurring_id: null, payment_method_id: null, time: nowTimeStr(), savings_id: null, quantity: '',
+  merchant_id: null, no_bonus: 0, card_months: 1,
 });
 
 export default function TxForm() {
@@ -37,6 +39,9 @@ export default function TxForm() {
   const [more, setMore] = useState(false);
   const [invoice, setInvoice] = useState(false);
   const [newVault, setNewVault] = useState(false);
+  const [newMerchant, setNewMerchant] = useState(false);
+  const [fx, setFx] = useState(false);
+  const [sms, setSms] = useState(null); // null | { text, res }
 
   useEffect(() => {
     if (!txModal) return;
@@ -53,7 +58,7 @@ export default function TxForm() {
       const defWallet = data.wallets.find((w) => !w.archived)?.id || null;
       setOrig(null);
       setF({ ...blank(), wallet_id: defWallet, ...p, date: p.date || todayStr(), amount: p.amount ? String(p.amount) : '', client_uid: uid() });
-      setUseSplit(false); setUseFunding(false); setPart(null); setMore(!!p.reference_no);
+      setUseSplit(false); setUseFunding(false); setPart(null); setFx(false); setSms(null); setMore(!!p.reference_no);
     }
   }, [txModal]); // eslint-disable-line
 
@@ -104,6 +109,23 @@ export default function TxForm() {
         uploads,
       };
       delete body.attachment_list; delete body.history;
+      if (!editing && part && part.mode === 'split' && f.type === 'expense') {
+        const total = Number(f.amount || 0);
+        const rows = (part.people || []).filter((r) => r.person_id && Number(r.amount) > 0);
+        if (!rows.length) throw new Error(t('pd_need_person'));
+        const others = rows.reduce((a, r) => a + Number(r.amount), 0);
+        const mine = Math.round((total - others) * 100) / 100;
+        if (mine < -0.009) throw new Error(t('pd_bad_amount'));
+        const label = f.notes || maps.categories[f.category_id]?.name || t('t_expense');
+        const list = [];
+        if (mine > 0.009) list.push({ ...body, amount: mine, splits: [], notes: `${f.notes ? f.notes + ' · ' : ''}${t('bs_my_share')} ${money(mine)} / ${money(total)}`, client_uid: uid() });
+        for (const r of rows) list.push({ type: 'lend', amount: Number(r.amount), date: f.date, time: f.time, wallet_id: f.wallet_id, person_id: r.person_id, notes: `${t('bs_note')} · ${label}`, tag_ids: f.tag_ids || [], client_uid: uid() });
+        for (let i = 0; i < list.length; i++) {
+          try { await api.post('/transactions', list[i]); }
+          catch (e) { if (!isNetErr(e)) throw e; for (const b of list.slice(i)) enqueue(b); toast('📴 ' + t('saved_offline')); closeTx(); return; }
+        }
+        toast(t('saved')); closeTx(); changed(); return;
+      }
       if (!editing && part && f.type === 'expense') {
         const total = Number(f.amount || 0), x = Number(part.paid || 0), rest = Math.round((total - x) * 100) / 100;
         if (!part.person_id) throw new Error(t('pd_need_person'));
@@ -124,6 +146,9 @@ export default function TxForm() {
       if (editing) await api.put('/transactions/' + editing, body);
       else {
         body.client_uid = f.client_uid || uid();
+        const fxFee = fx && f.type === 'expense' && wallet?.type === 'credit_card' ? Math.round(Number(f.amount || 0) * Number(wallet.fx_fee_pct || 0)) / 100 : 0;
+        const fxBody = fxFee > 0 ? { type: 'expense', amount: fxFee, date: f.date, time: f.time, wallet_id: f.wallet_id, category_id: f.category_id, merchant_id: f.merchant_id, no_bonus: 1, notes: `${t('cc_fx_fee_tx')} ${wallet.fx_fee_pct}%${f.notes ? ' · ' + f.notes : ''}`, client_uid: uid() } : null;
+        if (fxBody) { try { await api.post('/transactions', fxBody); } catch (e) { if (!isNetErr(e)) throw e; enqueue(fxBody); } }
         try { await api.post('/transactions', body); }
         catch (e) {
           if (!isNetErr(e)) throw e;
@@ -166,6 +191,40 @@ export default function TxForm() {
       <button className="btn" onClick={closeTx}>{t('cancel')}</button>
       <button className="btn primary" disabled={busy} onClick={submit}>{t('save')}</button>
     </>}>
+      {!editing && (sms === null
+        ? <button type="button" className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={async () => { let text = ''; try { text = (await navigator.clipboard?.readText?.()) || ''; } catch { /* no permission */ } setSms({ text: /\d/.test(text) ? text : '' }); }}>📩 {t('sms_paste')}</button>
+        : (
+          <div className="card soft col" style={{ padding: 10, gap: 8 }}>
+            <textarea className="input" rows={3} placeholder={t('sms_placeholder')} value={sms.text} onChange={(e) => setSms({ ...sms, text: e.target.value })} />
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button type="button" className="btn sm primary" disabled={!sms.text.trim()} onClick={() => {
+                const r = parseSms(sms.text, { wallets: data.wallets, merchants: data.merchants || [], base: data.settings.base_currency });
+                const w = maps.wallets[r.wallet_id || f.wallet_id];
+                const wcur = w?.currency || data.settings.base_currency;
+                const foreign = r.currency && r.currency !== wcur;
+                const patch = { type: r.type };
+                if (r.amount && !foreign) patch.amount = String(r.amount);
+                if (r.wallet_id) patch.wallet_id = r.wallet_id;
+                if (r.to_wallet_id) patch.to_wallet_id = r.to_wallet_id;
+                if (r.date) patch.date = r.date;
+                if (r.time) patch.time = r.time;
+                if (r.merchant_id) { patch.merchant_id = r.merchant_id; const mc = maps.merchants?.[r.merchant_id]; if (mc?.category_id && !f.category_id) patch.category_id = mc.category_id; }
+                const noteBits = [foreign ? `${r.currency} ${r.amount}` : '', !r.merchant_id && r.merchant ? r.merchant : ''].filter(Boolean);
+                if (noteBits.length) patch.notes = [f.notes, ...noteBits].filter(Boolean).join(' · ');
+                set(patch);
+                if (foreign && w?.type === 'credit_card' && Number(w.fx_fee_pct) > 0) setFx(true);
+                setSms({ ...sms, res: r, foreign });
+              }}>🔍 {t('sms_parse')}</button>
+              <button type="button" className="btn sm ghost" onClick={() => setSms(null)}>✕</button>
+            </div>
+            {sms.res && <div className="tiny muted">
+              {sms.res.amount ? `${t('amount')}: ${sms.res.amount} ${sms.res.currency || ''}` : `⚠ ${t('sms_no_amount')}`}
+              {sms.res.wallet_id ? ` · ${maps.wallets[sms.res.wallet_id]?.name}` : sms.res.last4 ? ` · ⚠ ${t('sms_no_wallet')} (${sms.res.last4})` : ''}
+              {sms.foreign ? ` · ⚠ ${t('sms_foreign')}` : ''}
+              {sms.res.merchant && !sms.res.merchant_id && <> · <button type="button" className="btn sm" onClick={() => setNewMerchant({ name: sms.res.merchant })}>+ {t('merchant_new')}: {sms.res.merchant}</button></>}
+            </div>}
+          </div>
+        ))}
       <Seg big value={typeGroup} onChange={(g) => set({ type: g === 'debt' ? 'lend' : g === 'inv' ? 'invest_in' : g === 'save' ? 'save_in' : g })} options={[
         { value: 'expense', label: t('t_expense') }, { value: 'income', label: t('t_income') }, { value: 'transfer', label: t('ts_transfer') },
         { value: 'debt', label: t('r_debts') }, { value: 'inv', label: t('investment') }, { value: 'save', label: t('t_group_save') },
@@ -205,11 +264,34 @@ export default function TxForm() {
       {!editing && f.type === 'expense' && (
         <div className="part-debt">
           <label className="check"><input type="checkbox" checked={!!part} onChange={(e) => setPart(e.target.checked ? { mode: 'i_owe', paid: '', person_id: null } : null)} />🤝 {t('pd_toggle')}</label>
-          {part && (() => {
+          {part && part.mode === 'split' && (() => {
+            const total = Number(f.amount || 0);
+            const ppl = part.people || [];
+            const others = ppl.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+            const mine = Math.round((total - others) * 100) / 100;
+            const setRow = (i, p) => { const l = [...ppl]; l[i] = { ...l[i], ...p }; setPart({ ...part, people: l }); };
+            const equal = () => { const k = ppl.length + 1; const each = Math.floor((total / k) * 100) / 100; setPart({ ...part, people: ppl.map((r) => ({ ...r, amount: String(each) })) }); };
+            return <>
+              <Seg value={part.mode} onChange={(mode) => setPart({ ...part, mode })} options={[{ value: 'i_owe', label: t('pd_i_owe') }, { value: 'they_owe', label: t('pd_they_owe') }, { value: 'split', label: t('bs_split') }]} />
+              {ppl.map((r, i) => (
+                <div key={i} className="row" style={{ gap: 6 }}>
+                  <div style={{ flex: 2 }}><EntitySelect items={data.people} value={r.person_id} onChange={(v) => setRow(i, { person_id: v })} /></div>
+                  <div style={{ flex: 1 }}><NumInput value={r.amount} onChange={(v) => setRow(i, { amount: v })} /></div>
+                  <button type="button" className="btn sm ghost" onClick={() => setPart({ ...part, people: ppl.filter((_, j) => j !== i) })}>✕</button>
+                </div>
+              ))}
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button type="button" className="btn sm" onClick={() => setPart({ ...part, people: [...ppl, { person_id: null, amount: '' }] })}>+ {t('person')}</button>
+                {total > 0 && ppl.length > 0 && <button type="button" className="btn sm" onClick={equal}>➗ {t('bs_equal')} ({ppl.length + 1})</button>}
+              </div>
+              {total > 0 && <div className="small">{t('bs_total')} <b className="num">{money(total)}</b> · {t('bs_my_share')} <b className={`num ${mine < 0 ? 'neg' : ''}`}>{money(mine)}</b> · <span className="pos">{t('bs_others')}: <b className="num">{money(others)}</b></span></div>}
+            </>;
+          })()}
+          {part && part.mode !== 'split' && (() => {
             const total = Number(f.amount || 0), x = Number(part.paid || 0), rest = Math.max(0, Math.round((total - x) * 100) / 100);
             const pn = maps.people[part.person_id]?.name || t('person');
             return <>
-              <Seg value={part.mode} onChange={(mode) => setPart({ ...part, mode })} options={[{ value: 'i_owe', label: t('pd_i_owe') }, { value: 'they_owe', label: t('pd_they_owe') }]} />
+              <Seg value={part.mode} onChange={(mode) => setPart({ ...part, mode, people: part.people || [{ person_id: null, amount: '' }, { person_id: null, amount: '' }] })} options={[{ value: 'i_owe', label: t('pd_i_owe') }, { value: 'they_owe', label: t('pd_they_owe') }, { value: 'split', label: t('bs_split') }]} />
               <div className="grid g2 keep">
                 <Field label={part.mode === 'i_owe' ? t('pd_paid_now') : t('pd_my_share')}><NumInput value={part.paid} onChange={(v) => setPart({ ...part, paid: v })} /></Field>
                 <Field label={t('person')}><EntitySelect items={data.people} value={part.person_id} onChange={(v) => setPart({ ...part, person_id: v })} /></Field>
@@ -246,6 +328,31 @@ export default function TxForm() {
           <Field label={`${t('to_amount')} (${toWallet.currency})`}><NumInput value={f.to_amount} onChange={(v) => set({ to_amount: v })} /></Field>
         )}
         {['expense', 'income'].includes(f.type) && <Field label={t('category')}><CategorySelect kind={f.type} value={f.category_id} onChange={(v) => set({ category_id: v })} /></Field>}
+        {['expense', 'income'].includes(f.type) && (
+          <Field label={t('merchant')}>
+            <div className="row" style={{ gap: 6 }}>
+              <EntitySelect items={(data.merchants || [])} value={f.merchant_id} emptyLabel={t('none')} onChange={(v) => { const m = maps.merchants?.[v]; set({ merchant_id: v, ...(m?.category_id && !f.category_id ? { category_id: m.category_id } : {}) }); }} />
+              <button type="button" className="btn sm" title={t('merchant_new')} onClick={() => setNewMerchant(true)}>+</button>
+            </div>
+          </Field>
+        )}
+        {f.type === 'expense' && wallet?.type === 'credit_card' && (
+          <div className="span-all card soft" style={{ padding: 10 }}>
+            <div className="row wrap" style={{ gap: 14, alignItems: 'center' }}>
+              <span className="small">💳 {wallet.name}</span>
+              {Number(wallet.bonus_per) > 0 && <label className="check"><input type="checkbox" checked={!!f.no_bonus} onChange={(e) => set({ no_bonus: e.target.checked ? 1 : 0 })} />{t('cc_no_bonus')}</label>}
+              <label className="row small" style={{ gap: 6 }}>{t('cc_installments')}
+                <select className="input" style={{ width: 'auto' }} value={f.card_months || 1} onChange={(e) => set({ card_months: Number(e.target.value) })}>
+                  {[1, 3, 6, 9, 12, 18, 24, 36, 48, 60].map((n) => <option key={n} value={n}>{n === 1 ? t('cc_one_pay') : `${n} ${t('months')}`}</option>)}
+                </select>
+              </label>
+              {!editing && Number(wallet.fx_fee_pct) > 0 && <label className="check"><input type="checkbox" checked={fx} onChange={(e) => setFx(e.target.checked)} />🌍 {t('cc_foreign')} (+{wallet.fx_fee_pct}%)</label>}
+            </div>
+            {f.card_months > 1 && Number(f.amount) > 0 && <div className="tiny muted" style={{ marginTop: 6 }}>{t('cc_inst_hint')}: {money(Math.round((Number(f.amount) / f.card_months) * 100) / 100, cur)} × {f.card_months}</div>}
+            {fx && Number(f.amount) > 0 && <div className="tiny muted" style={{ marginTop: 6 }}>{t('cc_fx_fee_tx')}: {money(Math.round(Number(f.amount) * Number(wallet.fx_fee_pct)) / 100, cur)}</div>}
+            {Number(wallet.bonus_per) > 0 && !f.no_bonus && Number(f.amount) >= Number(wallet.bonus_per) && <div className="tiny pos" style={{ marginTop: 6 }}>🎁 +{money(Math.floor(Number(f.amount) / Number(wallet.bonus_per)) * Number(wallet.bonus_value || 0), cur)}</div>}
+          </div>
+        )}
         {(isDebt || (f.type === 'income' && f.income_target === 'receivable')) && <Field label={t('person')}><EntitySelect items={data.people} value={f.person_id} onChange={(v) => set({ person_id: v })} /></Field>}
         {f.person_id && before !== null && (isDebt || f.income_target === 'receivable') && (() => {
           const amt = Number(f.amount || 0) * (Number(f.rate) || 1);
@@ -366,6 +473,7 @@ export default function TxForm() {
       )}
       <Lightbox src={lightbox} onClose={() => setLightbox(null)} />
       {newVault && <EntityForm entity="savings" onClose={() => setNewVault(false)} onSaved={(row) => row?.id && set({ savings_id: row.id })} />}
+      {newMerchant && <EntityForm entity="merchants" preset={{ ...(f.category_id ? { category_id: f.category_id } : {}), ...(typeof newMerchant === 'object' ? newMerchant : {}) }} onClose={() => setNewMerchant(false)} onSaved={(row) => row?.id && set({ merchant_id: row.id })} />}
       {invoice && orig?.person_id && <InvoiceModal personId={orig.person_id} ids={[orig.id]} onClose={() => setInvoice(false)} />}
     </Modal>
   );

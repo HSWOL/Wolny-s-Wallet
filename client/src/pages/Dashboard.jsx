@@ -115,6 +115,60 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {(() => {
+        const top = (data.merchants || []).filter((m) => m.month_spend > 0).sort((a, b) => b.month_spend - a.month_spend).slice(0, 5);
+        const max = top[0]?.month_spend || 1;
+        const cards = data.wallets.filter((w) => w.type === 'credit_card' && !w.archived && data.cards?.[w.id]);
+        const fc = d.forecast;
+        if (!top.length && !fc && !cards.length && !d.unusual?.length) return null;
+        return (
+          <div className="grid g2">
+            {fc && (
+              <div className="card clickable" onClick={() => nav('/forecast')}>
+                <div className="card-head"><h3>🔮 {t('forecast')} · 30 {t('days')}</h3><span className="small">{t('view_all')}</span></div>
+                <div className="row between small"><span className="muted">{t('fc_now')}</span><b className="num">{money(fc.start)}</b></div>
+                <div className="row between small"><span className="muted">{t('fc_end')}</span><b className={`num ${fc.end < 0 ? 'neg' : ''}`}>{money(fc.end)}</b></div>
+                <div className="row between small"><span className={fc.low.balance < 0 ? 'neg' : 'muted'}>{fc.low.balance < 0 ? '⚠️ ' : ''}{t('fc_low')} · {fdate(fc.low.date)}</span><b className={`num ${fc.low.balance < 0 ? 'neg' : ''}`}>{money(fc.low.balance)}</b></div>
+                {fc.events.slice(0, 3).map((e, i) => <div key={i} className="row between tiny muted" style={{ marginTop: 4 }}><span>{fdate(e.date)} · {e.label}</span><span className={`num ${e.amount < 0 ? 'neg' : 'pos'}`}>{money(e.amount, undefined, { plus: true })}</span></div>)}
+              </div>
+            )}
+            {top.length > 0 && (
+              <div className="card">
+                <div className="card-head"><h3>🏪 {t('top_merchants')} · {t('this_month')}</h3><Link to="/merchants" className="small">{t('view_all')}</Link></div>
+                {top.map((m) => (
+                  <div key={m.id} className="col clickable" style={{ gap: 3, marginBottom: 8 }} onClick={() => nav('/merchants/' + m.id)}>
+                    <div className="row between small"><span>{m.name}</span><span className="num">{money(m.month_spend)}</span></div>
+                    <div className="progress"><div style={{ width: Math.round((m.month_spend / max) * 100) + '%', background: m.color || undefined }} /></div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {cards.length > 0 && (
+              <div className="card">
+                <div className="card-head"><h3>💳 {t('credit_cards')}</h3></div>
+                {cards.map((w) => { const c = data.cards[w.id]; return (
+                  <div key={w.id} className="row between clickable" style={{ padding: '6px 0' }} onClick={() => nav('/wallets/' + w.id)}>
+                    <span>{w.name}<div className="tiny muted">{t('cc_available')}: {money(c.available || 0, w.currency)}</div></span>
+                    <span style={{ textAlign: 'end' }}>{c.due > 0 ? <><b className={`num ${c.overdue ? 'neg' : ''}`}>{money(c.due, w.currency)}</b><div className={`tiny ${c.overdue ? 'neg' : 'muted'}`}>{c.overdue ? t('cc_overdue') : t('cc_until')} {fdate(c.due_date)}</div></> : <span className="tiny muted">{t('cc_used')}: {money(c.used || 0, w.currency)}</span>}</span>
+                  </div>
+                ); })}
+              </div>
+            )}
+            {d.unusual?.length > 0 && (
+              <div className="card">
+                <div className="card-head"><h3>📈 {t('unusual_title')}</h3></div>
+                {d.unusual.map((u) => (
+                  <div key={u.kind + u.id} className="row between clickable" style={{ padding: '6px 0' }} onClick={() => nav(u.kind === 'merchant' ? '/merchants/' + u.id : '/categories/' + u.id)}>
+                    <span>{u.kind === 'merchant' ? '🏪' : '🗂️'} {u.name}<div className="tiny muted">{t('unusual_avg')}: {money(u.avg)}</div></span>
+                    <span style={{ textAlign: 'end' }}><b className="num neg">{money(u.spent)}</b><div className="tiny neg">▲ {u.pct}%</div></span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {(d.budgets.length > 0 || d.goals.length > 0) && (
         <div className="grid g2">
           {d.budgets.length > 0 && (

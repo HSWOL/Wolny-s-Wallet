@@ -168,6 +168,16 @@ const TABLES = [
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS merchants (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  kind VARCHAR(30) DEFAULT 'shop',
+  category_id INT DEFAULT NULL,
+  color VARCHAR(20) DEFAULT NULL,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS marketers (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(150) NOT NULL,
@@ -314,6 +324,23 @@ const DEFAULT_SETTINGS = {
 
 // Columns added after the first release (CREATE TABLE IF NOT EXISTS won't add them)
 const COLUMNS = [
+  ['wallets', 'credit_limit', 'DECIMAL(16,2) DEFAULT NULL'],
+  ['wallets', 'statement_day', 'INT DEFAULT NULL'],
+  ['wallets', 'due_day', 'INT DEFAULT NULL'],
+  ['wallets', 'min_pay_pct', 'DECIMAL(6,2) DEFAULT NULL'],
+  ['wallets', 'remind_days', 'INT DEFAULT NULL'],
+  ['wallets', 'bonus_per', 'DECIMAL(16,2) DEFAULT NULL'],
+  ['wallets', 'bonus_value', 'DECIMAL(16,4) DEFAULT NULL'],
+  ['wallets', 'fx_fee_pct', 'DECIMAL(6,2) DEFAULT NULL'],
+  ['wallets', 'spend_limit', 'DECIMAL(16,2) DEFAULT NULL'],
+  ['wallets', 'late_fee', 'DECIMAL(16,2) DEFAULT NULL'],
+  ['wallets', 'interest_pct', 'DECIMAL(6,2) DEFAULT NULL'],
+  ['wallets', 'bonus_expiry_months', 'INT DEFAULT NULL'],
+  ['transactions', 'reconciled', 'TINYINT(1) NOT NULL DEFAULT 0'],
+  ['transactions', 'merchant_id', 'INT DEFAULT NULL'],
+  ['transactions', 'no_bonus', 'TINYINT(1) NOT NULL DEFAULT 0'],
+  ['transactions', 'card_months', 'INT DEFAULT NULL'],
+  ['transactions', 'is_cashback', 'TINYINT(1) NOT NULL DEFAULT 0'],
   ['investments', 'area_m2', 'DECIMAL(12,2) DEFAULT NULL'],
   ['investments', 'price_per_m2', 'DECIMAL(16,2) DEFAULT NULL'],
   ['investments', 'contract_price', 'DECIMAL(16,2) DEFAULT NULL'],

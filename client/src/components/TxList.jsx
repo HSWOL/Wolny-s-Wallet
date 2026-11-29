@@ -65,6 +65,10 @@ export function TxRow({ tx, walletId, onClick, hideDate }) {
         <div className="meta">
           {hideDate ? (tx.time && <span>{ftime(tx.time)}</span>) : <span>{fdate(tx.date)}{tx.time && <span> · {ftime(tx.time)}</span>}</span>}
           {w && tx.type !== 'transfer' && <span>· {w.name}</span>}
+          {tx.merchant_id && maps.merchants?.[tx.merchant_id] && <span className="chip">🏪 {maps.merchants[tx.merchant_id].name}</span>}
+          {tx.card_months > 1 && <span className="chip">💳 ×{tx.card_months}</span>}
+          {tx.is_cashback ? <span className="chip">🎁</span> : null}
+          {tx.reconciled ? <span title={t('cc_matched')}>✔</span> : null}
           {tx.funding_wallet_id && <span>· ⇄ {maps.wallets[tx.funding_wallet_id]?.name}</span>}
           {tx.payment_method_id && maps.payment_methods?.[tx.payment_method_id] && <span className="chip">💳 {maps.payment_methods[tx.payment_method_id].name}</span>}
           {tx.notes && <span style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>· {tx.notes}</span>}
@@ -89,7 +93,7 @@ export function TxRow({ tx, walletId, onClick, hideDate }) {
   );
 }
 
-const EMPTY = { q: '', type: [], wallet_id: [], category_id: [], person_id: [], payment_method_id: [], investment_id: [], tag_id: [], tag_mode: 'any', currency: [], amount_min: '', amount_max: '', has_attachments: '', has_reference: '', has_fee: '', is_split: '', living: '', recurring: '', code: '', funded: '', due: '', income_target: '', sort: 'date', order: 'desc' };
+const EMPTY = { q: '', type: [], wallet_id: [], category_id: [], person_id: [], merchant_id: [], payment_method_id: [], investment_id: [], tag_id: [], tag_mode: 'any', currency: [], amount_min: '', amount_max: '', has_attachments: '', has_reference: '', has_fee: '', is_split: '', living: '', recurring: '', code: '', funded: '', due: '', income_target: '', sort: 'date', order: 'desc' };
 
 export function FilterPanel({ f, set, lock = {} }) {
   const { data } = useApp();
@@ -105,6 +109,7 @@ export function FilterPanel({ f, set, lock = {} }) {
       {!lock.type && <Field label={t('f_type')}><MultiSelect value={f.type} onChange={(v) => set({ type: v })} options={TYPES.map((x) => ({ value: x, label: t('t_' + x) }))} /></Field>}
       {!lock.wallet_id && <Field label={t('wallets')}><MultiSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} options={data.wallets.map((w) => ({ value: w.id, label: w.name, color: w.color }))} /></Field>}
       {!lock.category_id && <Field label={t('categories')}><MultiSelect value={f.category_id} onChange={(v) => set({ category_id: v })} options={categoryOptions(data.categories)} /></Field>}
+      {!lock.merchant_id && data.merchants?.length > 0 && <Field label={t('merchants')}><MultiSelect value={f.merchant_id} onChange={(v) => set({ merchant_id: v })} options={data.merchants.map((m) => ({ value: m.id, label: m.name, color: m.color }))} /></Field>}
       {!lock.person_id && <Field label={t('people')}><MultiSelect value={f.person_id} onChange={(v) => set({ person_id: v })} options={data.people.map((p) => ({ value: p.id, label: p.name }))} /></Field>}
       {data.payment_methods?.length > 0 && <Field label={t('payment_method')}><MultiSelect value={f.payment_method_id} onChange={(v) => set({ payment_method_id: v })} options={data.payment_methods.map((m) => ({ value: m.id, label: m.name }))} /></Field>}
       {!lock.investment_id && <Field label={t('investments')}><MultiSelect value={f.investment_id} onChange={(v) => set({ investment_id: v })} options={data.investments.map((p) => ({ value: p.id, label: p.name }))} /></Field>}
@@ -161,6 +166,7 @@ export async function exportTxs(items, maps, format, filename = 'transactions') 
     [t('payment_method')]: maps.payment_methods?.[x.payment_method_id]?.name || '',
     [t('category')]: maps.categories[x.category_id]?.name || '',
     [t('person')]: maps.people[x.person_id]?.name || '',
+    [t('merchant')]: maps.merchants?.[x.merchant_id]?.name || '',
     [t('investment')]: maps.investments[x.investment_id]?.name || '',
     [t('fee')]: Number(x.fee || 0) + Number(x.funding_fee || 0),
     [t('reference_no')]: x.reference_no || '',
@@ -364,6 +370,7 @@ function BulkEdit({ ids, onClose, onDone }) {
       <div className="small muted">{t('bulk_hint')}</div>
       {row('wallet_id', t('wallet'), <WalletSelect value={p.wallet_id} onChange={(v) => set('wallet_id', v)} />)}
       {row('category_id', t('category') + ` (${t('t_expense')}/${t('t_income')})`, <CategorySelect value={p.category_id} onChange={(v) => set('category_id', v)} />)}
+      {data.merchants?.length > 0 && row('merchant_id', t('merchant'), <EntitySelect items={data.merchants} value={p.merchant_id} onChange={(v) => set('merchant_id', v)} emptyLabel={t('none')} />)}
       {row('date', t('date'), <input type="date" className="input" value={p.date || ''} onChange={(e) => set('date', e.target.value)} />)}
       {data.payment_methods?.length > 0 && row('payment_method_id', t('payment_method'), <EntitySelect items={data.payment_methods} value={p.payment_method_id} onChange={(v) => set('payment_method_id', v)} emptyLabel={t('none')} />)}
       {row('person_id', t('person') + ` (${t('r_debts')})`, <EntitySelect items={data.people} value={p.person_id} onChange={(v) => set('person_id', v)} />)}

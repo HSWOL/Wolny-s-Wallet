@@ -1,5 +1,6 @@
 const express = require('express');
 const { q, one, tx: dbtx } = require('./db');
+const insights = require('./insights');
 const L = require('./ledger');
 const reports = require('./reports');
 const { findDuplicates } = require('./duplicates');
@@ -41,7 +42,7 @@ async function publicSettings() {
   return s;
 }
 r.put('/settings', wrap(async (req, res) => {
-  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options', 'prayer'];
+  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options', 'credit_card_mode', 'subs_dismissed', 'zakat', 'prayer'];
   for (const [k, v] of Object.entries(req.body || {})) {
     if (!allowed.includes(k)) continue;
     await q('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, JSON.stringify(v)]);
@@ -81,6 +82,24 @@ r.get('/bootstrap', wrap(async (req, res) => {
     investments: ctx.investments.map((i) => ({ ...i, ...inv[i.id], tx_count: counts.tx.investment?.[i.id] || 0 })),
     tags: ctx.tags.map((t) => ({ ...t, tx_count: counts.tx.tag?.[t.id] || 0 })),
     marketers: await q('SELECT * FROM marketers WHERE deleted_at IS NULL ORDER BY active DESC, name'),
+    merchants: (() => {
+      const today = new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 10);
+      const mon = today.slice(0, 7);
+      const pm = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+      const st = {};
+      for (const t of ctx.txs) {
+        if (!t.merchant_id || t.type !== 'expense') continue;
+        const a = Number(t.amount) * Number(t.rate || 1);
+        const x = st[t.merchant_id] || (st[t.merchant_id] = { total: 0, count: 0, month_spend: 0, prev_month_spend: 0, last_date: null });
+        x.total += a; x.count++;
+        const m = String(t.date).slice(0, 7);
+        if (m === mon) x.month_spend += a; else if (m === pm) x.prev_month_spend += a;
+        if (!x.last_date || t.date > x.last_date) x.last_date = t.date;
+      }
+      const r2 = (v) => Math.round(v * 100) / 100;
+      return (ctx.merchants || []).map((m) => { const x = st[m.id] || {}; return { ...m, total: r2(x.total || 0), tx_count: x.count || 0, month_spend: r2(x.month_spend || 0), prev_month_spend: r2(x.prev_month_spend || 0), last_date: x.last_date || null }; });
+    })(),
+    cards: L.cardStats(ctx),
     payment_methods: await q('SELECT * FROM payment_methods WHERE deleted_at IS NULL ORDER BY sort, id'),
     savings: (() => { const ss = L.savingsStats(ctx); return ctx.savings.map((x) => ({ ...x, ...ss[x.id] })); })(),
     prices: require('./prices').derived(ctx.settings),
@@ -91,7 +110,8 @@ r.get('/bootstrap', wrap(async (req, res) => {
 
 // ---------- generic CRUD ----------
 const ENTITIES = {
-  wallets: ['name', 'type', 'currency', 'opening_balance', 'color', 'low_balance', 'archived', 'notes', 'sort'],
+  wallets: ['name', 'type', 'currency', 'opening_balance', 'color', 'low_balance', 'archived', 'notes', 'sort', 'credit_limit', 'statement_day', 'due_day', 'min_pay_pct', 'remind_days', 'bonus_per', 'bonus_value', 'fx_fee_pct', 'spend_limit', 'late_fee', 'interest_pct', 'bonus_expiry_months'],
+  merchants: ['name', 'kind', 'category_id', 'color', 'notes'],
   people: ['name', 'kind', 'phone', 'email', 'notes', 'invoice_from'],
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
@@ -102,7 +122,7 @@ const ENTITIES = {
   payment_methods: ['name', 'active', 'sort'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
 };
-const NUMERIC = ['area_m2', 'price_per_m2', 'contract_price', 'opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort', 'karat', 'rate_pct', 'payout_wallet_id', 'savings_id'];
+const NUMERIC = ['spend_limit', 'late_fee', 'interest_pct', 'bonus_expiry_months', 'credit_limit', 'statement_day', 'due_day', 'min_pay_pct', 'remind_days', 'bonus_per', 'bonus_value', 'fx_fee_pct', 'area_m2', 'price_per_m2', 'contract_price', 'opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort', 'karat', 'rate_pct', 'payout_wallet_id', 'savings_id'];
 const BOOL = ['archived', 'notify', 'active', 'payout_auto'];
 
 function pick(entity, body) {
@@ -324,6 +344,10 @@ async function validateTx(body, settings) {
   t.due_date = ['lend', 'borrow'].includes(t.type) ? nul(body.due_date) : null;
   t.recurring_id = num(body.recurring_id);
   t.code_id = num(body.code_id);
+  t.merchant_id = ['expense', 'income'].includes(t.type) ? num(body.merchant_id) : null;
+  t.no_bonus = body.no_bonus ? 1 : 0;
+  t.card_months = t.type === 'expense' && Number(body.card_months) > 1 ? Math.min(60, Math.round(Number(body.card_months))) : null;
+  t.is_cashback = t.type === 'income' && body.is_cashback ? 1 : 0;
   t.payment_method_id = L.SEND_TYPES.includes(t.type) ? num(body.payment_method_id) : null;
 
   const needsWallet = !(t.type === 'income' && t.income_target !== 'wallet');
@@ -359,7 +383,7 @@ async function validateTx(body, settings) {
   return { t, splits: t.is_split ? splits : [], tagIds };
 }
 
-const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time', 'savings_id', 'quantity'];
+const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time', 'savings_id', 'quantity', 'merchant_id', 'no_bonus', 'card_months', 'is_cashback'];
 
 async function saveTx(cq, id, v) {
   const { t, splits, tagIds } = v;
@@ -460,7 +484,7 @@ r.delete('/transactions/:id', wrap(async (req, res) => {
 }));
 
 // ---------- bulk actions on several selected transactions ----------
-const BULK_FIELDS = ['wallet_id', 'category_id', 'date', 'payment_method_id', 'person_id'];
+const BULK_FIELDS = ['wallet_id', 'category_id', 'date', 'payment_method_id', 'person_id', 'merchant_id'];
 r.post('/transactions/bulk', wrap(async (req, res) => {
   const ids = [...new Set((req.body?.ids || []).map(Number).filter(Boolean))].slice(0, 1000);
   const action = req.body?.action;
@@ -703,8 +727,18 @@ r.get('/dashboard', wrap(async (req, res) => {
     goals,
     upcoming_debts: upcomingDebts,
     investments: rep.investments.filter((i) => i.status !== 'closed').slice(0, 6),
+    unusual: (() => { try { const n = ctx.settings.notifications || {}; return insights.unusual(ctx, { pct: Number(n.unusual_pct) || 50 }).slice(0, 5); } catch (e) { return []; } })(),
+    forecast: await (async () => { try { const f = insights.forecast(ctx, await q('SELECT * FROM recurring WHERE deleted_at IS NULL AND active=1'), { days: 30 }); delete f.series; f.events = f.events.slice(0, 6); return f; } catch (e) { return null; } })(),
   });
 }));
+
+r.get('/forecast', wrap(async (req, res) => {
+  const ctx = await L.loadAll();
+  const days = Math.min(365, Math.max(7, Number(req.query.days) || 90));
+  res.json(insights.forecast(ctx, await q('SELECT * FROM recurring WHERE deleted_at IS NULL AND active=1'), { days }));
+}));
+r.get('/zakat', wrap(async (req, res) => res.json(insights.zakat(await L.loadAll()))));
+r.get('/insights/unusual', wrap(async (req, res) => { const ctx = await L.loadAll(); res.json(insights.unusual(ctx, { pct: Number(req.query.pct) || Number(ctx.settings.notifications?.unusual_pct) || 50 })); }));
 
 r.get('/reports', wrap(async (req, res) => res.json(reports.build(await L.loadAll(), req.query))));
 
@@ -736,7 +770,7 @@ r.post('/push/test', wrap(async (req, res) => {
 prayer.routes(r);
 
 // ---------- trash ----------
-const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name', payment_methods: 'name', savings: 'name' };
+const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name', payment_methods: 'name', savings: 'name', merchants: 'name' };
 r.get('/trash', wrap(async (req, res) => {
   const out = [];
   for (const [entity, label] of Object.entries(TRASH)) {
@@ -856,7 +890,7 @@ r.post('/gdrive/disconnect', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews', 'prayer_log', 'fasting_log'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'merchants', 'payment_methods', 'savings', 'goals', 'duplicate_reviews', 'prayer_log', 'fasting_log'];
 const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive', 'applock'];
 async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };
@@ -954,6 +988,41 @@ r.post('/savings/:id/preview', wrap(async (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? b.date : L.today();
   if (!(amount > 0) || !sv.payout || !(Number(sv.rate_pct) > 0)) return res.json({ ok: false, auto: !!sv.payout_auto });
   res.json({ ok: true, auto: !!sv.payout_auto, payout: sv.payout, rate_pct: Number(sv.rate_pct), date, ...P.preview(sv, { amount, date }, L.today()) });
+}));
+// bank statement matching: tick a transaction once you've seen it on the bank's statement
+r.post('/transactions/reconcile', wrap(async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Boolean);
+  if (!ids.length) return res.json({ ok: true });
+  await q('UPDATE transactions SET reconciled=? WHERE id IN (?)', [req.body.value === false ? 0 : 1, ids]);
+  res.json({ ok: true });
+}));
+// merchants that charge about the same amount every month and aren't in the recurring list yet
+r.get('/subscriptions/suggest', wrap(async (req, res) => {
+  const ctx = await L.loadAll();
+  const today = L.today();
+  const since = new Date(Date.parse(today) - 120 * 86400000).toISOString().slice(0, 10);
+  const recs = await q('SELECT name, amount FROM recurring WHERE deleted_at IS NULL');
+  const dismissed = (ctx.settings.subs_dismissed || []).map(Number);
+  const out = [];
+  for (const m of ctx.merchants || []) {
+    if (dismissed.includes(m.id)) continue;
+    const ex = ctx.txs.filter((t) => t.merchant_id === m.id && t.type === 'expense' && t.date >= since && !t.card_months);
+    const months = new Map();
+    for (const t of ex) { const k = t.date.slice(0, 7); if (!months.has(k)) months.set(k, t); }
+    if (months.size < 3) continue;
+    const list = [...months.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    const amts = list.map((t) => Number(t.amount));
+    const avg = amts.reduce((a, b) => a + b, 0) / amts.length;
+    if (amts.some((a) => Math.abs(a - avg) > avg * 0.1)) continue;
+    if (recs.some((r) => r.name.includes(m.name) || Math.abs(Number(r.amount) - avg) < 0.01 && r.name.includes(m.name))) continue;
+    const last = list[list.length - 1];
+    const day = Number(last.date.slice(8, 10));
+    const [y, mo] = today.split('-').map(Number);
+    let next = `${y}-${String(mo).padStart(2, '0')}-${String(Math.min(day, 28)).padStart(2, '0')}`;
+    if (next <= today) { const d = new Date(Date.UTC(y, mo, Math.min(day, 28))); next = d.toISOString().slice(0, 10); }
+    out.push({ merchant_id: m.id, name: m.name, amount: Math.round(avg * 100) / 100, months: months.size, wallet_id: last.wallet_id, category_id: last.category_id, next_due: next });
+  }
+  res.json(out);
 }));
 r.post('/savings/payouts/run', wrap(async (req, res) => res.json({ made: await runPayouts() })));
 r.get('/backup', wrap(async (req, res) => {

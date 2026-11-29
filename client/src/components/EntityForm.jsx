@@ -5,7 +5,7 @@ import { useApp } from '../store';
 import { todayStr } from '../util';
 import { Modal, Field, CategorySelect, EntitySelect, WalletSelect, NumInput } from './ui';
 
-export const WALLET_TYPES = ['cash', 'bank', 'card', 'ewallet', 'savings', 'other'];
+export const WALLET_TYPES = ['cash', 'bank', 'card', 'ewallet', 'savings', 'credit_card', 'other'];
 export const INV_TYPES = ['business', 'stocks', 'gold', 'real_estate', 'certificate', 'partnership', 'crypto', 'other'];
 export const SAVE_KINDS = ['gold', 'silver', 'fx', 'cash', 'certificate'];
 const TX_TYPES = ['expense', 'income', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'transfer'];
@@ -15,6 +15,7 @@ const DEFAULTS = {
   people: { name: '', kind: 'person', phone: '', email: '', notes: '' },
   categories: { name: '', kind: 'expense', parent_id: null, color: '', monthly_budget: '', notes: '' },
   tags: { name: '', color: '#2563eb' },
+  merchants: { name: '', kind: 'shop', category_id: null, color: '#7c3aed', notes: '' },
   marketers: { name: '', phone: '', active: true, notes: '' },
   payment_methods: { name: '', active: true, sort: 0 },
   investments: { name: '', type: 'business', currency: '', start_date: '', status: 'active', notes: '' },
@@ -28,6 +29,7 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   const [f, setF] = useState(() => {
     const x = { ...DEFAULTS[entity], currency: data.settings.base_currency, ...preset, ...(item || {}) };
     if (entity === 'savings' && item && item.kind === 'certificate' && !item.maturity_date) x.no_maturity = true;
+    if (entity === 'wallets') x.cc_used = Math.abs(Number(x.opening_balance) || 0) || '';
     return x;
   });
   const [busy, setBusy] = useState(false);
@@ -41,9 +43,14 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
       if (!c) return toastError(new Error(t('fx_need_currency')));
       f.currency = c.code;
     }
+    let body = f;
+    if (entity === 'wallets' && f.type === 'credit_card') {
+      if (!(Number(f.credit_limit) > 0)) return toastError(new Error(t('cc_need_limit')));
+      body = { ...f, opening_balance: -Math.abs(Number(f.cc_used) || 0) };
+    }
     setBusy(true);
     try {
-      const row = item ? await api.put(`/${entity}/${item.id}`, f) : await api.post(`/${entity}`, f);
+      const row = item ? await api.put(`/${entity}/${item.id}`, body) : await api.post(`/${entity}`, body);
       toast(t('saved'));
       await changed();
       onSaved && onSaved(row);
@@ -51,7 +58,7 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
 
-  const NOT_MONEY = ['every_n', 'remind_days_before', 'karat', 'rate_pct', 'commission_pct', 'quantity'];
+  const NOT_MONEY = ['statement_day', 'due_day', 'min_pay_pct', 'remind_days', 'fx_fee_pct', 'bonus_expiry_months', 'every_n', 'remind_days_before', 'karat', 'rate_pct', 'commission_pct', 'quantity'];
   const text = (k, label, type = 'text') => <Field label={label}>{type === 'number' && !NOT_MONEY.includes(k) ? <NumInput value={f[k] ?? ''} onChange={(v) => set({ [k]: v })} /> : <input type={type} className="input" value={f[k] ?? ''} onChange={(e) => set({ [k]: e.target.value })} />}</Field>;
   const color = (k = 'color') => <Field label={t('color')}><input type="color" className="input" style={{ height: 40, padding: 4 }} value={f[k] || '#0f766e'} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
   const fromField = <Field label={t('invoice_from_custom')}><input className="input" value={f.invoice_from ?? ''} placeholder={data.settings.invoice_name || t('app_name')} onChange={(e) => set({ invoice_from: e.target.value })} /><div className="tiny muted">{t('invoice_from_hint')}</div></Field>;
@@ -62,7 +69,15 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   if (entity === 'wallets') body = (<>
     <div className="grid g2">{text('name', t('name'))}
       <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{WALLET_TYPES.map((x) => <option key={x} value={x}>{t('w_' + x)}</option>)}</select></Field>
-      {text('opening_balance', t('opening_balance'), 'number')}{curSel}{text('low_balance', t('low_balance'), 'number')}{color()}</div>
+      {f.type === 'credit_card' ? <>{text('credit_limit', t('cc_limit'), 'number')}{text('cc_used', t('cc_used_now'), 'number')}</> : text('opening_balance', t('opening_balance'), 'number')}
+      {curSel}{f.type !== 'credit_card' && text('low_balance', t('low_balance'), 'number')}{color()}</div>
+    {f.type === 'credit_card' && <div className="card soft" style={{ padding: 12, marginBottom: 10 }}>
+      <div className="grid g2">{text('statement_day', t('cc_statement_day'), 'number')}{text('due_day', t('cc_due_day'), 'number')}
+        {text('min_pay_pct', t('cc_min_pct'), 'number')}{text('remind_days', t('cc_remind_days'), 'number')}
+        {text('spend_limit', t('cc_spend_limit'), 'number')}{text('fx_fee_pct', t('cc_fx_fee'), 'number')}</div>
+      <div className="tiny muted" style={{ margin: '6px 0' }}>{t('cc_bonus_rule_hint')}</div>
+      <div className="grid g2">{text('bonus_per', t('cc_bonus_per'), 'number')}{text('bonus_value', t('cc_bonus_value'), 'number')}{text('bonus_expiry_months', t('cc_bonus_expiry'), 'number')}</div>
+    </div>}
     {item && <label className="check"><input type="checkbox" checked={!!f.archived} onChange={(e) => set({ archived: e.target.checked })} />{t('archived')}</label>}
     {notes}</>);
   if (entity === 'people') body = (<>
@@ -80,6 +95,10 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   if (entity === 'payment_methods') body = (<>
     {text('name', t('name'))}
     <label className="check"><input type="checkbox" checked={!!f.active} onChange={(e) => set({ active: e.target.checked })} />{t('active')}</label></>);
+  if (entity === 'merchants') body = (<>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{['shop', 'online', 'restaurant', 'fuel', 'service', 'other'].map((k) => <option key={k} value={k}>{t('mk_' + k)}</option>)}</select></Field>
+      <Field label={t('default_category')}><CategorySelect kind="expense" value={f.category_id} onChange={(v) => set({ category_id: v })} /></Field>{color()}</div>{notes}</>);
   if (entity === 'tags') body = <div className="grid g2">{text('name', t('name'))}{color()}</div>;
   if (entity === 'investments') body = (<>
     <div className="grid g2">{text('name', t('name'))}

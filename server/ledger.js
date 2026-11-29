@@ -25,7 +25,7 @@ function rateOf(settings, code) {
 
 async function loadAll({ includeDeleted = false } = {}) {
   const del = includeDeleted ? '' : 'WHERE deleted_at IS NULL';
-  const [settings, wallets, people, categories, investments, tags, txs, splits, ttags, atts, vals, savings, installments] = await Promise.all([
+  const [settings, wallets, people, categories, investments, tags, txs, splits, ttags, atts, vals, savings, installments, merchants] = await Promise.all([
     getSettings(),
     q(`SELECT * FROM wallets ${del} ORDER BY sort, id`),
     q(`SELECT * FROM people ${del} ORDER BY name`),
@@ -39,6 +39,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     q('SELECT * FROM investment_valuations ORDER BY date, id'),
     q(`SELECT * FROM savings ${del} ORDER BY archived, id`),
     q('SELECT * FROM investment_installments ORDER BY due_date, id').catch(() => []),
+    q(`SELECT * FROM merchants ${del} ORDER BY name`).catch(() => []),
   ]);
   const splitMap = {};
   for (const s of splits) (splitMap[s.transaction_id] ||= []).push(s);
@@ -52,7 +53,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     t.attachments = attMap[t.id] || 0;
   }
   annotatePersonBalances(txs);
-  return { settings, wallets, people, categories, investments, tags, txs, valuations: vals, savings, installments };
+  return { settings, wallets, people, categories, investments, tags, txs, valuations: vals, savings, installments, merchants };
 }
 
 // Effects of one transaction.
@@ -314,11 +315,22 @@ function netWorth(ctx, { asOf = null, config = null } = {}) {
   const s = ctx.settings;
   let cash = 0;
   const walletIds = config && Array.isArray(config.wallets) ? config.wallets.map(Number) : null;
+  // credit cards: settings.credit_card_mode = debt (what you used is a debt) | negative (reduces your cash)
+  // | available (the available limit counts as cash) | ignore (only shown on the card page)
+  const ccMode = s.credit_card_mode || 'debt';
+  let cardDebt = 0;
   for (const w of ctx.wallets) {
     if (walletIds && !walletIds.includes(w.id)) continue;
-    cash += wb[w.id] * rateOf(s, w.currency);
+    const b = wb[w.id] * rateOf(s, w.currency);
+    if (isCard(w)) {
+      if (ccMode === 'negative') cash += b;
+      else if (ccMode === 'available') cash += Math.max(0, n(w.credit_limit) * rateOf(s, w.currency) + b);
+      else if (ccMode === 'debt') { if (b < 0) cardDebt += -b; else cash += b; }
+      continue;
+    }
+    cash += b;
   }
-  let receivables = 0, payables = 0;
+  let receivables = 0, payables = cardDebt;
   for (const v of Object.values(pb)) { if (v > 0) receivables += v; else payables += -v; }
   let investments = 0;
   for (const i of ctx.investments) if (i.status !== 'closed') investments += inv[i.id].current_value;
@@ -352,12 +364,14 @@ const arr = (v) => (v === undefined || v === null || v === '' ? [] : (Array.isAr
 function filterTxs(ctx, f = {}) {
   const wallets = Object.fromEntries(ctx.wallets.map((w) => [w.id, w]));
   const people = Object.fromEntries(ctx.people.map((p) => [p.id, p]));
+  const merchants = Object.fromEntries((ctx.merchants || []).map((m) => [m.id, m]));
   const cats = Object.fromEntries(ctx.categories.map((c) => [c.id, c]));
   const invs = Object.fromEntries(ctx.investments.map((i) => [i.id, i]));
   const tags = Object.fromEntries(ctx.tags.map((t) => [t.id, t]));
   const types = arr(f.type);
   const walletIds = arr(f.wallet_id);
   const personIds = arr(f.person_id);
+  const merchantIds = arr(f.merchant_id);
   const pmIds = arr(f.payment_method_id);
   const saveIds = arr(f.savings_id);
   const idList = arr(f.ids);
@@ -384,6 +398,7 @@ function filterTxs(ctx, f = {}) {
       if (!ws.some((w) => walletIds.includes(w))) return false;
     }
     if (personIds.length && !personIds.includes(t.person_id)) return false;
+    if (merchantIds.length && !merchantIds.includes(t.merchant_id)) return false;
     if (pmIds.length && !pmIds.includes(t.payment_method_id)) return false;
     if (saveIds.length && !saveIds.includes(t.savings_id)) return false;
     if (invIds.length && !invIds.includes(t.investment_id)) return false;
@@ -417,7 +432,7 @@ function filterTxs(ctx, f = {}) {
       const hay = [
         t.notes, t.reference_no,
         wallets[t.wallet_id]?.name, wallets[t.to_wallet_id]?.name, wallets[t.funding_wallet_id]?.name,
-        people[t.person_id]?.name, cats[t.category_id]?.name, cats[cats[t.category_id]?.parent_id]?.name, invs[t.investment_id]?.name,
+        people[t.person_id]?.name, merchants[t.merchant_id]?.name, cats[t.category_id]?.name, cats[cats[t.category_id]?.parent_id]?.name, invs[t.investment_id]?.name,
         ...t.tag_ids.map((x) => tags[x]?.name),
         ...t.splits.flatMap((s) => [s.label, cats[s.category_id]?.name, wallets[s.wallet_id]?.name]),
       ].filter(Boolean).join(' ').toLowerCase();
@@ -461,4 +476,73 @@ function addPeriod(dateStr, freq, every = 1) {
   return d.toISOString().slice(0, 10);
 }
 
-module.exports = { SAVE_TYPES, savingsStats, unitPrice, TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, personBalanceBefore, chrono, addPeriod, n, r2 };
+// ---------- credit cards ----------
+const isCard = (w) => w && w.type === 'credit_card';
+const ymd = (y, m, d) => { const dt = new Date(Date.UTC(y, m - 1, 1)); const yy = dt.getUTCFullYear(), mm = dt.getUTCMonth() + 1; const last = new Date(Date.UTC(yy, mm, 0)).getUTCDate(); return `${yy}-${String(mm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`; };
+const shiftMonth = (date, k, day) => { const [y, m] = date.split('-').map(Number); return ymd(y, m + k, day); };
+// Bonus earned by one expense: every full `bonus_per` spent gives `bonus_value`.
+function bonusOf(w, t) {
+  if (!isCard(w) || t.type !== 'expense' || t.wallet_id !== w.id || t.no_bonus || !(n(w.bonus_per) > 0) || !(n(w.bonus_value) > 0)) return 0;
+  return Math.floor(n(t.amount) / n(w.bonus_per)) * n(w.bonus_value);
+}
+function cardStats(ctx, { asOf = null } = {}) {
+  const today = asOf || ctx.today || new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 10);
+  const out = {};
+  const cards = ctx.wallets.filter(isCard);
+  if (!cards.length) return out;
+  const bal = (id, d) => { let b = n(ctx.wallets.find((w) => w.id === id).opening_balance); for (const t of ctx.txs) { if (d && t.date > d) continue; const v = effects(t).wallets[id]; if (v) b += v; } return b; };
+  for (const w of cards) {
+    const mine = ctx.txs.filter((t) => t.wallet_id === w.id || t.to_wallet_id === w.id || t.funding_wallet_id === w.id || (t.splits || []).some((x) => x.wallet_id === w.id));
+    const balance = bal(w.id, today);
+    const used = Math.max(0, -balance);
+    const limit = n(w.credit_limit);
+    const earned = mine.reduce((a, t) => a + bonusOf(w, t), 0);
+    const redeemed = mine.filter((t) => t.type === 'income' && t.is_cashback && t.wallet_id === w.id).reduce((a, t) => a + n(t.amount), 0);
+    // bonus expiry: points older than N months that weren't redeemed (oldest redeemed first) are gone
+    let expired = 0, expiring = 0, expiringDate = null;
+    const exp = Number(w.bonus_expiry_months);
+    if (exp > 0) {
+      const lots = mine.filter((t) => bonusOf(w, t) > 0).map((t) => ({ date: t.date, v: bonusOf(w, t) })).sort((a, b) => (a.date < b.date ? -1 : 1));
+      let red = redeemed;
+      const [yy, mm, d0] = today.split('-').map(Number);
+      const cut = ymd(yy, mm - exp, d0), soon = ymd(yy, mm - exp + 1, d0);
+      for (const l of lots) {
+        const use = Math.min(red, l.v); red -= use; const left = l.v - use;
+        if (left <= 0) continue;
+        if (l.date <= cut) expired += left;
+        else if (l.date <= soon) { expiring += left; if (!expiringDate) expiringDate = shiftMonth(l.date, exp, Number(l.date.slice(8, 10))); }
+      }
+    }
+    const monthSpend = mine.filter((t) => t.type === 'expense' && t.wallet_id === w.id && t.date.slice(0, 7) === today.slice(0, 7)).reduce((a, t) => a + n(t.amount), 0);
+    const s = { id: w.id, limit, used: r2(used), available: limit ? r2(limit - used) : null, bonus_earned: r2(earned), bonus_redeemed: r2(redeemed), bonus_expired: r2(expired), bonus_balance: r2(earned - redeemed - expired), bonus_expiring: r2(expiring), bonus_expiring_date: expiringDate,
+      month_spend: r2(monthSpend), spend_limit: n(w.spend_limit) || null, spend_pct: n(w.spend_limit) > 0 ? Math.round((monthSpend / n(w.spend_limit)) * 100) : null };
+    const sd = Number(w.statement_day), dd = Number(w.due_day);
+    if (sd >= 1 && dd >= 1) {
+      const [ty, tm, tdd] = today.split('-').map(Number);
+      let stmt = ymd(ty, tm, sd);
+      if (stmt > today) stmt = shiftMonth(stmt, -1, sd);
+      const dueOf = (st) => (dd > sd ? shiftMonth(st, 0, dd) : shiftMonth(st, 1, dd));
+      // instalment purchases are billed 1/N per statement; the rest is not due yet
+      const stmtsBetween = (a, b) => { let k = 0; for (let d = ymd(Number(a.slice(0, 4)), Number(a.slice(5, 7)), sd); d <= b && k < 120; d = shiftMonth(d, 1, sd)) if (d > a) k++; return k; };
+      const unbilled = (d) => mine.filter((t) => t.type === 'expense' && t.wallet_id === w.id && t.card_months > 1 && t.date <= d)
+        .reduce((a, t) => a + n(t.amount) * (1 - Math.min(t.card_months, stmtsBetween(t.date, d)) / t.card_months), 0);
+      const stmtBal = Math.max(0, -bal(w.id, stmt) - unbilled(stmt));
+      const credits = mine.filter((t) => t.date > stmt && t.date <= today).reduce((a, t) => { const v = effects(t).wallets[w.id] || 0; return v > 0 ? a + v : a; }, 0);
+      const due = Math.max(0, stmtBal - credits);
+      const dueDate = dueOf(stmt);
+      Object.assign(s, {
+        statement_date: stmt, due_date: dueDate, next_statement: shiftMonth(stmt, 1, sd), next_due_date: dueOf(shiftMonth(stmt, 1, sd)),
+        statement_balance: r2(stmtBal), paid_since: r2(credits), due: r2(due),
+        min_due: r2(Math.min(due, Math.max(0, stmtBal * n(w.min_pay_pct || 0) / 100))),
+        overdue: due > 0.005 && dueDate < today, unbilled: r2(unbilled(today)),
+        late_cost: due > 0.005 ? r2(n(w.late_fee) + (due * n(w.interest_pct)) / 100) : 0,
+        cycle_spend: r2(Math.max(0, used - due - unbilled(today))),
+      });
+      void tdd;
+    }
+    out[w.id] = s;
+  }
+  return out;
+}
+
+module.exports = { isCard, bonusOf, cardStats, SAVE_TYPES, savingsStats, unitPrice, TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, personBalanceBefore, chrono, addPeriod, n, r2 };

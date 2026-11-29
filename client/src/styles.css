@@ -470,3 +470,16 @@ html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 999
 .pr-rm-row.head { font-size: .75rem; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .pr-rm-row.today { background: var(--accent-soft); border-radius: 8px; }
 .pr-rm-row .pr-btn { padding: 4px 8px; }
+
+/* credit cards, merchants, insights */
+.card.soft { background: var(--surface-2); box-shadow: none; }
+.cc-bar { height: 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; margin-top: 6px; width: 100%; }
+.cc-bar > span { display: block; height: 100%; border-radius: 999px; }
+.card.cc-overdue { border-color: var(--neg); background: color-mix(in srgb, var(--neg) 7%, var(--surface)); }
+.rec-list { display: flex; flex-direction: column; max-height: 420px; overflow: auto; }
+.rec-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.rec-row.on { background: color-mix(in srgb, var(--pos) 8%, transparent); }
+.rec-row .grow { flex: 1; min-width: 0; }
+.bar-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 8px; align-items: center; padding: 5px 0; font-size: .9rem; }
+.bar-row .bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.bar-row .bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }

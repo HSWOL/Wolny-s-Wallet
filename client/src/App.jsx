@@ -17,6 +17,8 @@ import CategoriesList from './pages/CategoriesList';
 import { Investments, InvestmentDetail } from './pages/Investments';
 import { Savings, SavingDetail } from './pages/Savings';
 import { TagDetail } from './pages/Tags';
+import { Merchants, MerchantDetail } from './pages/Merchants';
+import { Forecast, Zakat } from './pages/Insights';
 import Recurring from './pages/Recurring';
 import Codes, { MarketerStatement } from './pages/Codes';
 import Duplicates from './pages/Duplicates';
@@ -38,10 +40,13 @@ const NAV = [
   { to: '/savings', ico: '🏦', key: 'savings' },
   { to: '/codes', ico: '🔢', key: 'codes', badge: 'codes', soft: true },
   { to: '/categories', ico: '🗂️', key: 'categories' },
+  { to: '/merchants', ico: '🏪', key: 'merchants' },
   { to: '/recurring', ico: '🔁', key: 'recurring', badge: 'recurring' },
   { to: '/duplicates', ico: '👯', key: 'duplicates', badge: 'duplicates' },
   { to: '/reports', ico: '📊', key: 'reports' },
   { to: '/goals', ico: '🎯', key: 'goals' },
+  { to: '/forecast', ico: '🔮', key: 'forecast' },
+  { to: '/zakat', ico: '🌙', key: 'zakat' },
   'sep',
   { to: '/prayer', ico: '🕌', key: 'prayer' },
   'sep',
@@ -146,6 +151,10 @@ export default function App() {
             <Route path="/savings" element={<Savings />} />
             <Route path="/savings/:id" element={<SavingDetail />} />
             <Route path="/tags/:id" element={<TagDetail />} />
+            <Route path="/merchants" element={<Merchants />} />
+            <Route path="/merchants/:id" element={<MerchantDetail />} />
+            <Route path="/forecast" element={<Forecast />} />
+            <Route path="/zakat" element={<Zakat />} />
             <Route path="/recurring" element={<Recurring />} />
             <Route path="/codes" element={<Codes />} />
             <Route path="/duplicates" element={<Duplicates />} />

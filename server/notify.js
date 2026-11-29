@@ -44,6 +44,15 @@ const T = {
     budget_warn: (c, p) => [`قربت تخلص ميزانية ${c}`, `صرفت ${p}% من ميزانية الشهر.`],
     budget_over: (c, p) => [`عديت ميزانية ${c}`, `صرفت ${p}% من ميزانية الشهر.`],
     dup: (c) => ['معاملات مشتبه في تكرارها', `فيه ${c} حالة محتاجة مراجعة.`],
+    card_due: (w, a, d, m) => [`سداد ${w}`, `مستحق ${a} لحد ${d}${m ? ` (الحد الأدنى ${m})` : ''}.`],
+    card_over: (w, a, l) => [`فات ميعاد سداد ${w}`, `لسه عليك ${a}${l ? `، والتأخير هيكلفك حوالي ${l}` : ''}.`],
+    card_limit_warn: (w, p) => [`قربت توصل حد صرف ${w}`, `صرفت ${p}% من الحد الشهري.`],
+    card_limit_over: (w, p) => [`عديت حد صرف ${w}`, `صرفت ${p}% من الحد الشهري.`],
+    card_bonus: (w, a, d) => [`بونص ${w} هيخلص`, `${a} بونص هيتلغي يوم ${d}، حوّله للكارت قبلها.`],
+    unusual: (nm, p, a, avg) => [`صرف أعلى من المعتاد: ${nm}`, `صرفت ${a} الشهر ده، أعلى من متوسطك (${avg}) بـ ${p}%.`],
+    zakat_soon: (d, a) => [`ميعاد الزكاة قرب`, `ميعاد زكاتك ${d}. المستحق تقريبًا ${a}.`],
+    zakat_today: (a) => [`النهارده ميعاد الزكاة`, `المستحق تقريبًا ${a}. سجّلها لما تدفعها.`],
+    warranty: (nm, d) => [`ضمان ${nm} هيخلص`, `الضمان ينتهي ${d}.`],
     codes: (c, d) => ['أكواد معلقة', `${c} كود لسه متدفعش من أكتر من ${d} يوم.`],
     code_exp: (c, d) => [`كود قرب ينتهي: ${c}`, `تاريخ الانتهاء ${d} ولسه متدفعش.`],
     code_expired: (c, d) => [`كود عدى تاريخه: ${c}`, `انتهى ${d}. علّمه منتهي وضيف بديل له.`],
@@ -64,6 +73,15 @@ const T = {
     low: (w, b) => [`Low balance: ${w}`, `Current balance ${b}.`],
     budget_warn: (c, p) => [`Budget almost used: ${c}`, `You spent ${p}% of this month's budget.`],
     budget_over: (c, p) => [`Budget exceeded: ${c}`, `You spent ${p}% of this month's budget.`],
+    card_due: (w, a, d, m) => [`Pay ${w}`, `${a} due by ${d}${m ? ` (minimum ${m})` : ''}.`],
+    card_over: (w, a, l) => [`${w} payment is late`, `${a} still due${l ? `; the delay costs about ${l}` : ''}.`],
+    card_limit_warn: (w, p) => [`${w} near its spend limit`, `You spent ${p}% of the monthly limit.`],
+    card_limit_over: (w, p) => [`${w} spend limit passed`, `You spent ${p}% of the monthly limit.`],
+    card_bonus: (w, a, d) => [`${w} bonus expiring`, `${a} of bonus expires on ${d}; move it to the card first.`],
+    unusual: (nm, p, a, avg) => [`Unusual spending: ${nm}`, `You spent ${a} this month, ${p}% above your average (${avg}).`],
+    zakat_soon: (d, a) => ['Zakat is coming up', `Your zakat date is ${d}. About ${a} is due.`],
+    zakat_today: (a) => ['Zakat is due today', `About ${a} is due. Record it once paid.`],
+    warranty: (nm, d) => [`${nm} warranty ending`, `The warranty ends on ${d}.`],
     dup: (c) => ['Suspected duplicates', `${c} case(s) need review.`],
     codes: (c, d) => ['Pending codes', `${c} code(s) unpaid for more than ${d} days.`],
     code_exp: (c, d) => [`Code expiring soon: ${c}`, `Expires ${d} and is still unpaid.`],
@@ -161,6 +179,44 @@ async function runChecks({ force = false } = {}) {
       const pct = Math.round((spent / Number(c.monthly_budget)) * 100);
       if (pct >= 100) await add('budget', t.budget_over(c.name, pct), `/categories/${c.id}`, `budget-over-${c.id}-${month}`);
       else if (pct >= Number(cfg.budget_warn_pct ?? 80)) await add('budget', t.budget_warn(c.name, pct), `/categories/${c.id}`, `budget-warn-${c.id}-${month}`);
+    }
+  }
+  // credit cards: payment due, overdue (with the late cost), monthly spend limit, bonus about to expire
+  if (cfg.credit_cards !== false) {
+    const cs = L.cardStats(ctx);
+    for (const w of ctx.wallets.filter(L.isCard)) {
+      const c = cs[w.id]; if (!c) continue;
+      const cur = w.currency || base;
+      if (c.due > 0.005 && c.due_date) {
+        const left = days(c.due_date, today);
+        if (left < 0) await add('card', t.card_over(w.name, fmt(c.due, cur), c.late_cost ? fmt(c.late_cost, cur) : ''), `/wallets/${w.id}`, `card-over-${w.id}-${c.due_date}-${bucket}`);
+        else if (left <= Number(w.remind_days ?? 3)) await add('card', t.card_due(w.name, fmt(c.due, cur), c.due_date, c.min_due ? fmt(c.min_due, cur) : ''), `/wallets/${w.id}`, `card-due-${w.id}-${c.due_date}-${left === 0 ? 'today' : 'soon'}`);
+      }
+      if (c.spend_pct !== null && c.spend_pct >= 80) {
+        const m = today.slice(0, 7);
+        await add('card', c.spend_pct >= 100 ? t.card_limit_over(w.name, c.spend_pct) : t.card_limit_warn(w.name, c.spend_pct), `/wallets/${w.id}`, `card-limit-${c.spend_pct >= 100 ? 'over' : 'warn'}-${w.id}-${m}`);
+      }
+      if (c.bonus_expiring > 0.005) await add('card', t.card_bonus(w.name, fmt(c.bonus_expiring, cur), c.bonus_expiring_date), `/wallets/${w.id}`, `card-bonus-${w.id}-${c.bonus_expiring_date}`);
+    }
+  }
+  if (cfg.unusual_spend !== false) {
+    const ins = require('./insights');
+    for (const u of ins.unusual(ctx, { pct: Number(cfg.unusual_pct) || 50, today })) {
+      await add('unusual', t.unusual(u.name, u.pct, fmt(u.spent, base), fmt(u.avg, base)), u.kind === 'merchant' ? `/merchants/${u.id}` : `/categories/${u.id}`, `unusual-${u.kind}-${u.id}-${u.month}`);
+    }
+  }
+  if (cfg.zakat !== false && ctx.settings.zakat && ctx.settings.zakat.hijri_month) {
+    const z = require('./insights').zakat(ctx, { today });
+    if (z.next_date && z.due > 0 && z.remaining > 0) {
+      if (z.days_left === 0) await add('zakat', t.zakat_today(fmt(z.remaining, base)), '/zakat', `zakat-today-${z.next_date}`);
+      else if (z.days_left <= 7) await add('zakat', t.zakat_soon(z.next_date, fmt(z.remaining, base)), '/zakat', `zakat-soon-${z.next_date}`);
+    }
+  }
+  if (cfg.warranty !== false) {
+    for (const x of ctx.txs) {
+      if (!x.warranty_until) continue;
+      const left = days(String(x.warranty_until).slice(0, 10), today);
+      if (left >= 0 && left <= 14) await add('warranty', t.warranty(x.notes || ctx.categories.find((c) => c.id === x.category_id)?.name || '#' + x.id, String(x.warranty_until).slice(0, 10)), `/transactions?tx=${x.id}`, `warranty-${x.id}-${left <= 3 ? 'last' : 'soon'}`);
     }
   }
   if (cfg.duplicates !== false) {

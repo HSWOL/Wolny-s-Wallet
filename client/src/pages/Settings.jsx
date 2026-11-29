@@ -46,6 +46,12 @@ function General() {
       <Field label={t('theme')}><Seg value={s.theme || 'system'} onChange={(v) => saveSettings({ theme: v })} options={['light', 'dark', 'system'].map((x) => ({ value: x, label: t('th_' + x) }))} /></Field>
       <Field label={t('dup_window')}><div className="row"><input type="number" min="0" className="input" style={{ width: 100 }} value={dupDays} onChange={(e) => setDupDays(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ duplicates: { window_days: Number(dupDays) } }); toast(t('saved')); }}>{t('save')}</button></div></Field>
       <Field label={t('invoice_name_general')}><div className="row"><input className="input" style={{ flex: 1 }} value={inv} placeholder={t('app_name')} onChange={(e) => setInv(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ invoice_name: inv }); toast(t('saved')); }}>{t('save')}</button></div><div className="tiny muted">{t('invoice_name_hint')}</div></Field>
+      <Field label={t('cc_mode')}>
+        <select className="input" value={s.credit_card_mode || 'debt'} onChange={async (e) => { await saveSettings({ credit_card_mode: e.target.value }); toast(t('saved')); }}>
+          {['debt', 'negative', 'available', 'ignore'].map((m) => <option key={m} value={m}>{t('ccm_' + m)}</option>)}
+        </select>
+        <div className="tiny muted">{t('ccm_hint_' + (s.credit_card_mode || 'debt'))}</div>
+      </Field>
       <Field label={t('stmt_defaults')}><StatementOptions value={stmtOpts(s)} onChange={(v) => saveSettings({ statement_options: v })} /></Field>
       <InstallHint />
     </div>
@@ -278,6 +284,9 @@ function NotificationSettings() {
       {tog('debt_due', 'n_debt_due', numIn('debt_due_days_before', 'n_debt_days'))}
       {tog('low_balance', 'n_low_balance')}
       {tog('budget_exceeded', 'n_budget', numIn('budget_warn_pct', 'n_budget_pct'))}
+      {tog('credit_cards', 'n_credit_cards')}
+      {tog('unusual_spend', 'n_unusual', numIn('unusual_pct', 'n_unusual_pct'))}
+      {tog('zakat', 'n_zakat')}
       {tog('duplicates', 'n_duplicates')}
       {tog('pending_codes', 'n_codes', numIn('pending_codes_days', 'n_codes_days'))}
       {tog('code_expiry', 'n_code_expiry', numIn('code_expiry_days', 'n_code_expiry_days'))}

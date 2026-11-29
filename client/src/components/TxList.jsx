@@ -175,7 +175,7 @@ export async function exportTxs(items, maps, format, filename = 'transactions') 
     [t('split_parts')]: (x.splits || []).map((s) => `${s.label || maps.categories[s.category_id]?.name || ''}: ${s.amount}`).join(' | '),
     [t('notes')]: x.notes || '',
   }));
-  const XLSX = await import('xlsx');
+  const XLSX = await import('@e965/xlsx');
   const ws = XLSX.utils.json_to_sheet(rows);
   if (document.dir === 'rtl') ws['!views'] = [{ RTL: true }];
   const wb = XLSX.utils.book_new();

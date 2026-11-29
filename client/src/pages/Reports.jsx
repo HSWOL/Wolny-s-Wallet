@@ -28,7 +28,7 @@ export default function Reports() {
   }, [JSON.stringify(f), period.from, period.to, group, version]); // eslint-disable-line
 
   const exportXlsx = async () => {
-    const XLSX = await import('xlsx');
+    const XLSX = await import('@e965/xlsx');
     const wb = XLSX.utils.book_new();
     const add = (name, rows) => { const ws = XLSX.utils.json_to_sheet(rows); if (document.dir === 'rtl') ws['!views'] = [{ RTL: true }]; XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 30)); };
     add(t('r_overview'), [{ [t('from')]: r.from, [t('to')]: r.to, [t('incomes')]: r.totals.income, [t('expenses')]: r.totals.expense, [t('net')]: r.totals.net, [t('fees_total')]: r.totals.fees, [t('savings_rate')]: r.totals.savings_rate, [t('daily_avg')]: r.totals.daily_expense, [t('count')]: r.totals.count }]);

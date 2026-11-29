@@ -92,7 +92,7 @@ export default function Codes() {
   const openPay = (c) => setPay({ code: c, wallet_id: data.wallets.find((w) => !w.archived)?.id, date: today, commission_pct: pctOf(c), funding_wallet_id: null, funding_fee: '', fee: '', notes: '', uploads: [] });
 
   const exportXlsx = async () => {
-    const XLSX = await import('xlsx');
+    const XLSX = await import('@e965/xlsx');
     const rowsX = list.map((s) => ({
       [t('code')]: s.root.code,
       [t('replaced_by')]: s.chain.slice(1).map((c) => c.code).join(' → '),

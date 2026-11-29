@@ -57,7 +57,7 @@ export default function StatementImport({ w, onClose }) {
 
   const load = async (file) => {
     try {
-      const XLSX = await import('xlsx');
+      const XLSX = await import('@e965/xlsx');
       // CSV: keep every cell as text so dates like 05/11/2026 aren't read the American way
       const isCsv = /\.csv$/i.test(file.name) || /csv|text/.test(file.type);
       const wb = isCsv ? XLSX.read(await file.text(), { type: 'string', raw: true }) : XLSX.read(await file.arrayBuffer(), { cellDates: true });

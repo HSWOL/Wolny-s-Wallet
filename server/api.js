@@ -416,6 +416,9 @@ r.delete('/codes/:id', wrap(async (req, res) => {
   const before = await one('SELECT * FROM codes WHERE id=?', [req.params.id]);
   if (!before) return res.status(404).json({ error: 'not_found' });
   await q('UPDATE codes SET deleted_at=NOW() WHERE id=?', [before.id]);
+  // a deleted code takes its payment and commission with it (they go to the trash too)
+  const txIds = [before.transaction_id, before.commission_tx_id].filter(Boolean);
+  if (txIds.length) await q('UPDATE transactions SET deleted_at=NOW() WHERE id IN (?) AND deleted_at IS NULL', [txIds]);
   await audit('codes', before.id, 'delete', before, null, before.code);
   res.json({ ok: true });
 }));
@@ -584,6 +587,16 @@ r.post('/trash/restore', wrap(async (req, res) => {
   const { entity, id } = req.body || {};
   if (!TRASH[entity]) return bad(res, 'invalid_entity');
   await q(`UPDATE ${entity} SET deleted_at=NULL WHERE id=?`, [id]);
+  if (entity === 'codes') {
+    const c = await one('SELECT transaction_id, commission_tx_id FROM codes WHERE id=?', [id]);
+    const txIds = [c?.transaction_id, c?.commission_tx_id].filter(Boolean);
+    if (txIds.length) await q('UPDATE transactions SET deleted_at=NULL WHERE id IN (?)', [txIds]);
+  }
+  if (entity === 'transactions') {
+    // restoring a code payment brings its code back as paid
+    const t = await one('SELECT id, code_id FROM transactions WHERE id=?', [id]);
+    if (t?.code_id) await q('UPDATE codes SET deleted_at=NULL WHERE id=? AND (transaction_id=? OR commission_tx_id=?)', [t.code_id, t.id, t.id]);
+  }
   await audit(entity, Number(id), 'restore', null, null);
   res.json({ ok: true });
 }));

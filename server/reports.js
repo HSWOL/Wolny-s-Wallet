@@ -52,7 +52,7 @@ function build(ctx, f) {
   const s = ctx.settings;
 
   const series = Object.fromEntries(keys.map((k) => [k, { period: k, income: 0, expense: 0, net: 0, lent: 0, borrowed: 0, repaid_in: 0, repaid_out: 0, invested: 0, withdrawn: 0 }]));
-  const expByCat = {}, incByCat = {};
+  const expByCat = {}, incByCat = {}, expTx = {}, incTx = {};
   const byTag = {};
   const byWallet = {};
   const byPerson = {};
@@ -78,8 +78,8 @@ function build(ctx, f) {
       if (t.type === 'invest_in') row.invested += base;
       if (t.type === 'invest_out') row.withdrawn += base;
     }
-    for (const x of e.expense) { const id = x.fee ? 'fees' : (x.category_id || 'none'); expByCat[id] = (expByCat[id] || 0) + x.amount; }
-    for (const x of e.income) { const id = x.category_id || 'none'; incByCat[id] = (incByCat[id] || 0) + x.amount; }
+    for (const x of e.expense) { const id = x.fee ? 'fees' : (x.category_id || 'none'); expByCat[id] = (expByCat[id] || 0) + x.amount; (expTx[id] ||= new Set()).add(t.id); }
+    for (const x of e.income) { const id = x.category_id || 'none'; incByCat[id] = (incByCat[id] || 0) + x.amount; (incTx[id] ||= new Set()).add(t.id); }
     for (const tg of t.tag_ids) {
       byTag[tg] ||= { income: 0, expense: 0, count: 0 };
       byTag[tg].income += inc; byTag[tg].expense += ex; byTag[tg].count++;
@@ -107,18 +107,22 @@ function build(ctx, f) {
   }
   for (const r of Object.values(series)) { r.net = r.income - r.expense; for (const kk of Object.keys(r)) if (typeof r[kk] === 'number') r[kk] = r2(r[kk]); }
 
-  const rollup = (map) => {
+  const rollup = (map, txMap) => {
     const out = [];
     const parents = {};
+    const sets = {};
     for (const [id, amount] of Object.entries(map)) {
       const c = cats[id];
       const parentId = c ? (c.parent_id || c.id) : id;
+      const count = txMap[id]?.size || 0;
       parents[parentId] ||= { id: parentId, name: cats[parentId]?.name || null, color: cats[parentId]?.color || null, amount: 0, children: [] };
       parents[parentId].amount += amount;
-      if (c && c.parent_id) parents[parentId].children.push({ id: c.id, name: c.name, amount: r2(amount) });
-      else if (c) parents[parentId].children.push({ id: c.id, name: c.name + ' (عام)', amount: r2(amount), self: true });
+      sets[parentId] ||= new Set();
+      for (const tid of txMap[id] || []) sets[parentId].add(tid);
+      if (c && c.parent_id) parents[parentId].children.push({ id: c.id, name: c.name, amount: r2(amount), count });
+      else if (c) parents[parentId].children.push({ id: c.id, name: c.name + ' (عام)', amount: r2(amount), count, self: true });
     }
-    for (const p of Object.values(parents)) { p.amount = r2(p.amount); out.push(p); }
+    for (const p of Object.values(parents)) { p.amount = r2(p.amount); p.count = sets[p.id]?.size || 0; out.push(p); }
     return out.sort((a, b) => b.amount - a.amount);
   };
 
@@ -169,8 +173,8 @@ function build(ctx, f) {
       daily_expense: r2(expense / days),
     },
     series: Object.values(series),
-    expense_by_category: rollup(expByCat),
-    income_by_category: rollup(incByCat),
+    expense_by_category: rollup(expByCat, expTx),
+    income_by_category: rollup(incByCat, incTx),
     by_tag: Object.entries(byTag).map(([id, v]) => ({ id: Number(id), income: r2(v.income), expense: r2(v.expense), count: v.count })),
     by_wallet: ctx.wallets.map((w) => ({ id: w.id, name: w.name, currency: w.currency, balance: wBal[w.id], inflow: r2(byWallet[w.id]?.inflow || 0), outflow: r2(byWallet[w.id]?.outflow || 0), count: byWallet[w.id]?.count || 0 })),
     by_person: ctx.people.map((p) => ({ id: p.id, name: p.name, balance: pBal[p.id] || 0, ...Object.fromEntries(Object.entries(byPerson[p.id] || {}).map(([kk, v]) => [kk, r2(v)])) })),

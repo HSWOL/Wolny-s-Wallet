@@ -267,6 +267,12 @@ async function migrate() {
     const has = await one('SELECT COUNT(*) c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [table, col]);
     if (!has.c) await q(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
   }
+  // one-time fix: codes deleted before v1.1 left their payment and commission counted
+  const fixed = await one("SELECT v FROM settings WHERE k='fix_deleted_code_tx'");
+  if (!fixed) {
+    await q('UPDATE transactions t JOIN codes c ON t.code_id=c.id SET t.deleted_at=c.deleted_at WHERE c.deleted_at IS NOT NULL AND t.deleted_at IS NULL AND (c.transaction_id=t.id OR c.commission_tx_id=t.id)');
+    await q("INSERT INTO settings (k,v) VALUES ('fix_deleted_code_tx','true')");
+  }
   // new notification defaults merged into an existing settings row
   const nrow = await one("SELECT v FROM settings WHERE k='notifications'");
   if (nrow) {

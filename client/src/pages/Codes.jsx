@@ -81,7 +81,7 @@ export default function Codes() {
     try { const r = await api.post(`/codes/${pay.code.id}/pay`, { ...pay, code: undefined }); toast(`${t('saved')} · ${t('commission')}: ${money(r.commission)}`); setPay(null); changed(); } catch (e) { toastError(e); }
   };
   const act = async (url, confirmMsg) => { if (confirmMsg && !window.confirm(confirmMsg)) return; try { await api.post(url); toast(t('saved')); changed(); } catch (e) { toastError(e); } };
-  const del = async (c) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/codes/' + c.id); toast(t('deleted')); changed(); };
+  const del = async (c) => { if (!window.confirm(c.status === 'paid' ? t('confirm_delete_paid_code') : t('confirm_delete'))) return; await api.del('/codes/' + c.id); toast(t('deleted')); changed(); };
   const saveEdit = async () => { try { await api.put('/codes/' + editRow.id, editRow); setEditRow(null); changed(); } catch (e) { toastError(e); } };
   const doReplace = async () => { try { await api.post(`/codes/${replace.orig.id}/replace`, replace); toast(t('saved')); setReplace(null); changed(); } catch (e) { toastError(e); } };
   const openPay = (c) => setPay({ code: c, wallet_id: data.wallets.find((w) => !w.archived)?.id, date: today, commission_pct: pctOf(c), funding_wallet_id: null, funding_fee: '', fee: '', notes: '', uploads: [] });
@@ -179,7 +179,7 @@ export default function Codes() {
                     {c.status === 'expired' && <button className="btn sm ghost" onClick={() => act(`/codes/${c.id}/unexpire`)} title={t('unexpire')}>↺</button>}
                     {['pending', 'cancelled'].includes(c.status) && <button className="btn sm ghost" onClick={() => setEditRow({ ...c, marketer_id: s.root.marketer_id })}>✎</button>}
                     {['pending', 'cancelled'].includes(c.status) && <button className="btn sm ghost" onClick={async () => { await api.put('/codes/' + c.id, { status: c.status === 'cancelled' ? 'pending' : 'cancelled' }); changed(); }} title={t('cancelled')}>⊘</button>}
-                    {c.status !== 'paid' && <button className="btn sm ghost danger" onClick={() => del(c)}>🗑</button>}
+                    <button className="btn sm ghost danger" onClick={() => del(c)}>🗑</button>
                   </td>
                 </tr>
               );

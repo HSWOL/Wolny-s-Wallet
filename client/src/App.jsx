@@ -9,7 +9,8 @@ import Dashboard from './pages/Dashboard';
 import Transactions from './pages/Transactions';
 import { Wallets, WalletDetail } from './pages/Wallets';
 import { People, PersonDetail, PersonStatement } from './pages/People';
-import { Categories, CategoryDetail } from './pages/Categories';
+import { CategoryDetail } from './pages/Categories';
+import CategoriesList from './pages/CategoriesList';
 import { Investments, InvestmentDetail } from './pages/Investments';
 import { TagDetail } from './pages/Tags';
 import Recurring from './pages/Recurring';
@@ -112,7 +113,7 @@ export default function App() {
             <Route path="/wallets/:id" element={<WalletDetail />} />
             <Route path="/people" element={<People />} />
             <Route path="/people/:id" element={<PersonDetail />} />
-            <Route path="/categories" element={<Categories />} />
+            <Route path="/categories" element={<CategoriesList />} />
             <Route path="/categories/:id" element={<CategoryDetail />} />
             <Route path="/investments" element={<Investments />} />
             <Route path="/investments/:id" element={<InvestmentDetail />} />

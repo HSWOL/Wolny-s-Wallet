@@ -316,6 +316,13 @@ async function migrate() {
     await q('UPDATE transactions t JOIN codes c ON t.code_id=c.id SET t.deleted_at=c.deleted_at WHERE c.deleted_at IS NOT NULL AND t.deleted_at IS NULL AND (c.transaction_id=t.id OR c.commission_tx_id=t.id)');
     await q("INSERT INTO settings (k,v) VALUES ('fix_deleted_code_tx','true')");
   }
+  // one-time: automatic returns are now back-filled from the start / first deposit, recalculate them
+  const rc = await one("SELECT v FROM settings WHERE k='mig_payout_recalc2'");
+  if (!rc) {
+    await q("UPDATE transactions SET deleted_at=NOW(), client_uid=NULL WHERE deleted_at IS NULL AND client_uid LIKE 'pay-%'");
+    await q('UPDATE savings SET last_payout=NULL WHERE payout_auto=1');
+    await q("INSERT INTO settings (k,v) VALUES ('mig_payout_recalc2','true')");
+  }
   // new notification defaults merged into an existing settings row
   const nrow = await one("SELECT v FROM settings WHERE k='notifications'");
   if (nrow) {

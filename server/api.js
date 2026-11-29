@@ -132,6 +132,7 @@ for (const entity of Object.keys(ENTITIES)) {
     const result = await q(`INSERT INTO ${entity} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, keys.map((k) => data[k]));
     const row = await one(`SELECT * FROM ${entity} WHERE id=?`, [result.insertId]);
     await audit(entity, row.id, 'create', null, row, row.name);
+    if (entity === 'savings') await runPayouts().catch(() => {});
     res.json(row);
   }));
   r.put(`/${entity}/:id`, wrap(async (req, res) => {
@@ -154,6 +155,7 @@ for (const entity of Object.keys(ENTITIES)) {
     if (keys.length) await q(`UPDATE ${entity} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`, [...keys.map((k) => data[k]), req.params.id]);
     const row = await one(`SELECT * FROM ${entity} WHERE id=?`, [req.params.id]);
     await audit(entity, row.id, 'update', before, row, row.name);
+    if (entity === 'savings') await runPayouts().catch((e) => console.error('payouts', e.message));
     res.json(row);
   }));
   r.delete(`/${entity}/:id`, wrap(async (req, res) => {
@@ -333,6 +335,7 @@ r.post('/transactions', wrap(async (req, res) => {
   });
   const row = await fullTx(id);
   await audit('transactions', id, 'create', null, row, `${row.type} ${row.amount}`);
+  await syncPayouts([row]);
   res.json(row);
 }));
 
@@ -351,6 +354,7 @@ r.put('/transactions/:id', wrap(async (req, res) => {
   });
   const row = await fullTx(req.params.id);
   await audit('transactions', row.id, 'update', before, row, `${row.type} ${row.amount}`);
+  await syncPayouts([before, row]);
   res.json(row);
 }));
 
@@ -371,7 +375,9 @@ async function deleteTx(id) {
   return true;
 }
 r.delete('/transactions/:id', wrap(async (req, res) => {
+  const gone = await fullTx(req.params.id);
   if (!(await deleteTx(req.params.id))) return res.status(404).json({ error: 'not_found' });
+  await syncPayouts([gone]);
   res.json({ ok: true });
 }));
 
@@ -384,6 +390,7 @@ r.post('/transactions/bulk', wrap(async (req, res) => {
   if (action === 'delete') {
     let n = 0;
     for (const id of ids) if (await deleteTx(id)) n++;
+    await syncPayouts(await q('SELECT * FROM transactions WHERE id IN (?)', [ids]));
     return res.json({ ok: true, done: n, ids });
   }
   if (action !== 'update') return bad(res, 'invalid_action');
@@ -411,6 +418,7 @@ r.post('/transactions/bulk', wrap(async (req, res) => {
     await audit('transactions', id, 'update', before, await fullTx(id), 'bulk');
     done++;
   }
+  await syncPayouts(await q('SELECT * FROM transactions WHERE id IN (?)', [ids]));
   res.json({ ok: true, done, failed });
 }));
 
@@ -663,7 +671,7 @@ r.post('/trash/restore', wrap(async (req, res) => {
   if (Array.isArray(ids)) { // several at once (undo of a bulk delete)
     if (entity !== 'transactions') return bad(res, 'invalid_entity');
     const list = ids.map(Number).filter(Boolean);
-    if (list.length) await q('UPDATE transactions SET deleted_at=NULL WHERE id IN (?)', [list]);
+    if (list.length) { await q('UPDATE transactions SET deleted_at=NULL WHERE id IN (?)', [list]); await syncPayouts(await q('SELECT * FROM transactions WHERE id IN (?)', [list])); }
     await audit('transactions', null, 'restore', null, null, `${list.length} transactions`);
     return res.json({ ok: true });
   }
@@ -680,6 +688,8 @@ r.post('/trash/restore', wrap(async (req, res) => {
     if (t?.code_id) await q('UPDATE codes SET deleted_at=NULL WHERE id=? AND (transaction_id=? OR commission_tx_id=?)', [t.code_id, t.id, t.id]);
   }
   await audit(entity, Number(id), 'restore', null, null);
+  if (entity === 'transactions') await syncPayouts(await q('SELECT * FROM transactions WHERE id=?', [id]));
+  if (entity === 'savings') await runPayouts().catch(() => {});
   res.json({ ok: true });
 }));
 async function purge(entity, id) {
@@ -805,7 +815,9 @@ async function runPayouts() {
   for (const sv of vaults) {
     const step = PAY_STEP[sv.payout];
     if (!step) continue;
-    const start = String(sv.start_date || sv.created_at).slice(0, 10);
+    // no start date: count from the first deposit
+    const firstIn = ctx.txs.filter((t) => t.savings_id === sv.id && t.type === 'save_in').map((t) => String(t.date).slice(0, 10)).sort()[0];
+    const start = String(sv.start_date || firstIn || sv.created_at).slice(0, 10);
     // never paid yet: catch up from the start date (a certificate added late gets its past returns)
     const last = sv.last_payout ? String(sv.last_payout).slice(0, 10) : start;
     const end = sv.maturity_date && String(sv.maturity_date).slice(0, 10) < today ? String(sv.maturity_date).slice(0, 10) : today;
@@ -845,6 +857,30 @@ async function runPayouts() {
   return made;
 }
 r.runPayouts = runPayouts;
+
+// Wipe a vault's automatic returns so they are recalculated from the start.
+async function resetPayouts(svId) {
+  await q("UPDATE transactions SET deleted_at=NOW(), client_uid=NULL WHERE deleted_at IS NULL AND savings_id=? AND client_uid LIKE ?", [svId, `pay-${Number(svId)}-%`]);
+  await q('UPDATE savings SET last_payout=NULL WHERE id=?', [svId]);
+}
+r.resetPayouts = resetPayouts;
+// A deposit/withdrawal dated in the past changes every return after it: recalculate, then catch up now.
+async function syncPayouts(rows) {
+  try {
+    const touched = new Map();
+    for (const t of rows || []) {
+      if (!t || !t.savings_id || String(t.client_uid || '').startsWith('pay-')) continue;
+      const d = String(t.date).slice(0, 10);
+      if (!touched.has(t.savings_id) || d < touched.get(t.savings_id)) touched.set(t.savings_id, d);
+    }
+    if (!touched.size) return;
+    for (const [id, d] of touched) {
+      const sv = await one('SELECT id, payout_auto, last_payout FROM savings WHERE id=? AND deleted_at IS NULL', [id]);
+      if (sv?.payout_auto && sv.last_payout && d <= String(sv.last_payout).slice(0, 10)) await resetPayouts(id);
+    }
+    await runPayouts();
+  } catch (e) { console.error('syncPayouts', e.message); }
+}
 r.post('/savings/payouts/run', wrap(async (req, res) => res.json({ made: await runPayouts() })));
 r.get('/backup', wrap(async (req, res) => {
   const data = await buildBackup({ attachments: req.query.attachments === '1' });

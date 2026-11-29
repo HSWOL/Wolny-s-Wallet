@@ -29,6 +29,7 @@ export default function TxForm() {
   const [orig, setOrig] = useState(null);
   const [useSplit, setUseSplit] = useState(false);
   const [useFunding, setUseFunding] = useState(false);
+  const [part, setPart] = useState(null); // { mode: 'i_owe' | 'they_owe', paid, person_id }
   const [uploads, setUploads] = useState([]);
   const [busy, setBusy] = useState(false);
   const [lightbox, setLightbox] = useState(null);
@@ -52,7 +53,7 @@ export default function TxForm() {
       const defWallet = data.wallets.find((w) => !w.archived)?.id || null;
       setOrig(null);
       setF({ ...blank(), wallet_id: defWallet, ...p, date: p.date || todayStr(), amount: p.amount ? String(p.amount) : '', client_uid: uid() });
-      setUseSplit(false); setUseFunding(false); setMore(!!p.reference_no);
+      setUseSplit(false); setUseFunding(false); setPart(null); setMore(!!p.reference_no);
     }
   }, [txModal]); // eslint-disable-line
 
@@ -103,6 +104,23 @@ export default function TxForm() {
         uploads,
       };
       delete body.attachment_list; delete body.history;
+      if (!editing && part && f.type === 'expense') {
+        const total = Number(f.amount || 0), x = Number(part.paid || 0), rest = Math.round((total - x) * 100) / 100;
+        if (!part.person_id) throw new Error(t('pd_need_person'));
+        if (!(x >= 0) || !(rest > 0)) throw new Error(t('pd_bad_amount'));
+        const pn = maps.people[part.person_id]?.name || '';
+        const label = f.notes || maps.categories[f.category_id]?.name || t('t_expense');
+        // i_owe: the whole thing is my expense, the part I didn't pay is money I owe them (borrowed into the wallet so it nets out)
+        // they_owe: I paid it all; my share is the expense, the rest I lent them
+        const exp = { ...body, amount: part.mode === 'i_owe' ? total : x, splits: [], client_uid: uid() };
+        const debt = { type: part.mode === 'i_owe' ? 'borrow' : 'lend', amount: rest, date: f.date, time: f.time, wallet_id: f.wallet_id, person_id: part.person_id, notes: `${t('pd_note')} · ${label}${pn ? ' · ' + pn : ''}`, tag_ids: f.tag_ids || [], client_uid: uid() };
+        const list = part.mode === 'they_owe' && !(x > 0) ? [debt] : [exp, debt];
+        for (let i = 0; i < list.length; i++) {
+          try { await api.post('/transactions', list[i]); }
+          catch (e) { if (!isNetErr(e)) throw e; for (const b of list.slice(i)) enqueue(b); toast('📴 ' + t('saved_offline')); closeTx(); return; }
+        }
+        toast(t('saved')); closeTx(); changed(); return;
+      }
       if (editing) await api.put('/transactions/' + editing, body);
       else {
         body.client_uid = f.client_uid || uid();
@@ -184,6 +202,25 @@ export default function TxForm() {
         <Field label={t('time')}><input type="time" className="input" value={f.time ? String(f.time).slice(0, 5) : ''} onChange={(e) => set({ time: e.target.value })} /></Field>
       </div>
       {f.type === 'save_in' && vault && <ReturnPreview vault={vault} amount={f.amount} date={f.date} rate={f.rate} />}
+      {!editing && f.type === 'expense' && (
+        <div className="part-debt">
+          <label className="check"><input type="checkbox" checked={!!part} onChange={(e) => setPart(e.target.checked ? { mode: 'i_owe', paid: '', person_id: null } : null)} />🤝 {t('pd_toggle')}</label>
+          {part && (() => {
+            const total = Number(f.amount || 0), x = Number(part.paid || 0), rest = Math.max(0, Math.round((total - x) * 100) / 100);
+            const pn = maps.people[part.person_id]?.name || t('person');
+            return <>
+              <Seg value={part.mode} onChange={(mode) => setPart({ ...part, mode })} options={[{ value: 'i_owe', label: t('pd_i_owe') }, { value: 'they_owe', label: t('pd_they_owe') }]} />
+              <div className="grid g2 keep">
+                <Field label={part.mode === 'i_owe' ? t('pd_paid_now') : t('pd_my_share')}><NumInput value={part.paid} onChange={(v) => setPart({ ...part, paid: v })} /></Field>
+                <Field label={t('person')}><EntitySelect items={data.people} value={part.person_id} onChange={(v) => setPart({ ...part, person_id: v })} /></Field>
+              </div>
+              {total > 0 && <div className="small">{part.mode === 'i_owe'
+                ? <>{t('pd_sum_i_owe_1')} <b className="num">{money(total)}</b> · {t('pd_sum_wallet')} <b className="num">{money(x)}</b> · <span className="neg">{t('you_owe')} {pn}: <b className="num">{money(rest)}</b></span></>
+                : <>{t('pd_sum_they_1')} <b className="num">{money(total)}</b> · {t('pd_sum_expense')} <b className="num">{money(x)}</b> · <span className="pos">{t('they_owe')} {pn}: <b className="num">{money(rest)}</b></span></>}</div>}
+            </>;
+          })()}
+        </div>
+      )}
 
       {f.type === 'income' && (
         <Field label={t('income_target')}>

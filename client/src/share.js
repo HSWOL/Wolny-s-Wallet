@@ -17,7 +17,7 @@ export async function nodeToPng(node, width = 760) {
   const holder = document.createElement('div');
   holder.style.cssText = `position:fixed;left:-10000px;top:0;width:${width}px;`;
   const clone = node.cloneNode(true);
-  clone.style.cssText = `width:${width}px;max-width:none;padding:28px;font-size:14px;margin:0;background:#fff;color:#0f172a;`;
+  clone.style.cssText = `width:${width}px;max-width:none;padding:${width < 700 ? 22 : 28}px;font-size:${width < 700 ? 16 : 14}px;margin:0;background:#fff;color:#0f172a;`;
   clone.classList.add('doc-light');
   holder.appendChild(clone);
   document.body.appendChild(holder);
@@ -58,6 +58,8 @@ export function downloadFile(file) {
 // Desktop: download the file, then open WhatsApp (desktop app / web) on the contact with the text.
 // Returns 'shared' | 'fallback'.
 export async function sendWhatsApp(file, { phone, text } = {}) {
+  // some apps drop the text when a file is attached, so keep it on the clipboard to paste
+  if (text) { try { await navigator.clipboard?.writeText(text); } catch { /* ignore */ } }
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: file.name, text: text || '' });

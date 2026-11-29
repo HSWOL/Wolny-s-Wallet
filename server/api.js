@@ -197,6 +197,61 @@ r.put('/investments/:id/installments', wrap(async (req, res) => {
   await audit('investment_installments', Number(req.params.id), 'update', before, rows, `${rows.length} instalments`);
   res.json(await q('SELECT * FROM investment_installments WHERE investment_id=? ORDER BY due_date, id', [req.params.id]));
 }));
+// Save a payment plan, record the instalments already due as paid (from a wallet),
+// and add the coming instalments to the recurring list so they get reminders.
+r.post('/investments/:id/plan', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const inv = await one('SELECT * FROM investments WHERE id=? AND deleted_at IS NULL', [id]);
+  if (!inv) return res.status(404).json({ error: 'not_found' });
+  const b = req.body || {};
+  const items = (Array.isArray(b.items) ? b.items : []).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x.due_date || '')) && Number(x.amount) > 0).slice(0, 3000)
+    .sort((a, c) => (a.due_date < c.due_date ? -1 : a.due_date > c.due_date ? 1 : 0));
+  await dbtx(async (cq) => {
+    await cq('DELETE FROM investment_installments WHERE investment_id=?', [id]);
+    for (const x of items) await cq('INSERT INTO investment_installments (investment_id,due_date,amount,label) VALUES (?,?,?,?)', [id, x.due_date, Number(x.amount), x.label ? String(x.label).slice(0, 120) : null]);
+  });
+  const settings = await L.getSettings();
+  const today = L.today();
+  let made = 0;
+  if (b.backfill_wallet_id) {
+    const r0 = await one("SELECT COALESCE(SUM(CASE WHEN type='invest_in' THEN amount*rate WHEN type='invest_out' THEN -amount*rate ELSE 0 END),0) paid FROM transactions WHERE deleted_at IS NULL AND investment_id=?", [id]);
+    let paid = Number(r0?.paid || 0), cum = 0;
+    for (let i = 0; i < items.length; i++) {
+      const x = items[i];
+      cum += Number(x.amount);
+      if (x.due_date > today) break;
+      const open = Math.round(Math.min(Number(x.amount), cum - paid) * 100) / 100;
+      if (open <= 0.004) continue;
+      const v = await validateTx({ type: 'invest_in', date: x.due_date, time: '10:00', amount: open, wallet_id: Number(b.backfill_wallet_id), investment_id: id, notes: `${x.label || ''} · ${inv.name}`.replace(/^ · /, '') }, settings);
+      if (v.error) return bad(res, v.error, v);
+      await dbtx(async (cq) => { const nid = await saveTx(cq, null, v); await cq('UPDATE transactions SET client_uid=? WHERE id=?', [`plan-${id}-${x.due_date}-${i}`, nid]); });
+      paid += open; made++;
+    }
+  }
+  let recs = 0;
+  if (Array.isArray(b.recurring)) {
+    await q("UPDATE recurring SET deleted_at=NOW() WHERE deleted_at IS NULL AND investment_id=? AND notes='auto-plan'", [id]);
+    for (const x of b.recurring) {
+      if (!(Number(x.amount) > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(x.next_due || ''))) continue;
+      await q("INSERT INTO recurring (name,type,amount,wallet_id,investment_id,frequency,every_n,next_due,remind_days_before,notify,active,notes) VALUES (?,?,?,?,?,?,?,?,?,1,1,'auto-plan')",
+        [String(x.name || inv.name).slice(0, 150), 'invest_in', Number(x.amount), b.wallet_id || b.backfill_wallet_id || null, id, x.frequency === 'yearly' ? 'yearly' : 'monthly', Math.max(1, Number(x.every_n) || 1), x.next_due, 3]);
+      recs++;
+    }
+  }
+  await audit('investment_installments', id, 'update', null, { items: items.length, made, recs }, `plan ${items.length}`);
+  await closeFinishedPlans([id]);
+  res.json({ ok: true, installments: items.length, backfilled: made, recurring: recs });
+}));
+// When a plan is fully paid (e.g. after an early payment) stop its reminders.
+async function closeFinishedPlans(invIds) {
+  for (const id of new Set(invIds.filter(Boolean).map(Number))) {
+    const plan = await one('SELECT COALESCE(SUM(amount),0) total, COUNT(*) n FROM investment_installments WHERE investment_id=?', [id]);
+    if (!plan || !Number(plan.n)) continue;
+    const r0 = await one("SELECT COALESCE(SUM(CASE WHEN type='invest_in' THEN amount*rate WHEN type='invest_out' THEN -amount*rate ELSE 0 END),0) paid FROM transactions WHERE deleted_at IS NULL AND investment_id=?", [id]);
+    const done = Number(r0.paid) >= Number(plan.total) - 0.005;
+    if (done) await q("UPDATE recurring SET active=0 WHERE deleted_at IS NULL AND investment_id=? AND type='invest_in' AND notes='auto-plan' AND active=1", [id]);
+  }
+}
 r.delete('/valuations/:id', wrap(async (req, res) => {
   const before = await one('SELECT * FROM investment_valuations WHERE id=?', [req.params.id]);
   await q('DELETE FROM investment_valuations WHERE id=?', [req.params.id]);
@@ -869,6 +924,7 @@ async function resetPayouts(svId) {
 r.resetPayouts = resetPayouts;
 // A deposit/withdrawal dated in the past changes every return after it: recalculate, then catch up now.
 async function syncPayouts(rows) {
+  try { await closeFinishedPlans((rows || []).filter((t) => t && t.investment_id).map((t) => t.investment_id)); } catch (e) { console.error('plans', e.message); }
   try {
     if (!(rows || []).some((t) => t && t.savings_id && !String(t.client_uid || '').startsWith('pay-'))) return;
     await runPayouts();

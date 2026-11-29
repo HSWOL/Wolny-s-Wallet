@@ -3,7 +3,7 @@ import { api, qs } from '../api';
 import { t } from '../i18n';
 import { useApp } from '../store';
 import { money, fdate, ftime } from '../util';
-import { Modal, Empty } from './ui';
+import { Modal, Empty, Seg } from './ui';
 import { nodeToFile, downloadFile, sendWhatsApp } from '../share';
 
 // Effect of a transaction on the balance with its person (> 0: they owe me more).
@@ -30,6 +30,8 @@ export default function InvoiceModal({ personId, ids, onClose }) {
   const [from, setFrom] = useState(maps.people[personId]?.invoice_from || data.settings.invoice_name || '');
   const [note, setNote] = useState('');
   const ref = useRef(null);
+  const [layout, setLayoutS] = useState(() => { try { return localStorage.getItem('ww_inv_layout') || 'wide'; } catch { return 'wide'; } });
+  const setLayout = (v) => { setLayoutS(v); try { localStorage.setItem('ww_inv_layout', v); } catch { /* ignore */ } };
   const person = maps.people[personId];
 
   useEffect(() => {
@@ -56,9 +58,23 @@ export default function InvoiceModal({ personId, ids, onClose }) {
   };
 
   const fileName = `${t('invoice')}-${person.name}-${last?.date || ''}`;
-  const toFile = (kind) => nodeToFile(ref.current, kind, fileName);
+  const toFile = (kind) => nodeToFile(ref.current, kind, fileName, layout === 'compact' ? 520 : 760);
   const download = downloadFile;
-  const summaryText = () => `${t('invoice')} ${owner} → ${person.name}\n${t('inv_total')}: ${money(Math.abs(total))}\n${t('inv_balance_now')}: ${money(Math.abs(afterLast))} (${dueText(afterLast)})`;
+  const sgn = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${money(Math.abs(v))}`;
+  const summaryText = () => {
+    const L = [`🧾 ${t('invoice')} · ${owner} → ${person.name}`, `${invNo} · ${fdate(new Date().toISOString().slice(0, 10))}`, '',
+      `${t('inv_prev')}: ${money(Math.abs(prev))} (${dueText(prev)})`, ''];
+    (txs || []).forEach((x, i) => {
+      const desc = [x.notes, maps.categories[x.category_id]?.name].filter(Boolean).join(' · ');
+      L.push(`${i + 1}) ${fdate(x.date)} · ${typeText(x)}${desc ? ' · ' + desc : ''}: ${sgn(personDelta(x))}${x.reference_no ? ` (#${x.reference_no})` : ''}`);
+    });
+    L.push('', `${t('inv_total')} (${txs?.length || 0}): ${sgn(total)}`);
+    if (Math.abs(others) > 0.004) L.push(`${t('inv_others')}: ${sgn(others)}`);
+    L.push(`${t('inv_balance_now')}: ${money(Math.abs(afterLast))} (${dueText(afterLast)})`);
+    if (Math.abs(current - afterLast) > 0.004) L.push(`${t('inv_current')}: ${money(Math.abs(current))} (${dueText(current)})`);
+    if (note) L.push('', note);
+    return L.join('\n');
+  };
 
   const share = async (kind) => {
     setBusy(true);
@@ -86,9 +102,10 @@ export default function InvoiceModal({ personId, ids, onClose }) {
         <label className="field"><span>{t('inv_from')}</span><input className="input" value={from} placeholder={t('app_name')} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>{t('inv_note')}</span><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></label>
       </div>
+      <div className="row wrap" style={{ gap: 8, margin: '8px 0' }}><span className="small muted">{t('inv_layout')}</span><Seg value={layout} onChange={setLayout} options={[{ value: 'wide', label: t('inv_wide') }, { value: 'compact', label: t('inv_compact') }]} /></div>
       {!txs ? <Empty text={t('loading')} /> : !txs.length ? <Empty /> : (
         <div className="inv-scroll">
-          <div className="invoice" ref={ref} dir={document.dir}>
+          <div className={`invoice${layout === 'compact' ? ' compact' : ''}`} ref={ref} dir={document.dir}>
             <div className="inv-head">
               <div>
                 <div className="inv-title">{t('invoice')}</div>

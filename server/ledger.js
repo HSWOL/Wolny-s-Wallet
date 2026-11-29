@@ -236,6 +236,7 @@ function filterTxs(ctx, f = {}) {
   const types = arr(f.type);
   const walletIds = arr(f.wallet_id);
   const personIds = arr(f.person_id);
+  const pmIds = arr(f.payment_method_id);
   const invIds = arr(f.investment_id);
   const tagIds = arr(f.tag_id);
   let catIds = null;
@@ -258,6 +259,7 @@ function filterTxs(ctx, f = {}) {
       if (!ws.some((w) => walletIds.includes(w))) return false;
     }
     if (personIds.length && !personIds.includes(t.person_id)) return false;
+    if (pmIds.length && !pmIds.includes(t.payment_method_id)) return false;
     if (invIds.length && !invIds.includes(t.investment_id)) return false;
     if (catIds) {
       const cs = [t.category_id, ...t.splits.map((s) => s.category_id)];

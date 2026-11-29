@@ -6,7 +6,7 @@ import { useApp } from '../store';
 import { Field, Seg, EntitySelect, CategorySelect, Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
 
-const TABS = ['general', 'currencies', 'tags', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
+const TABS = ['general', 'currencies', 'tags', 'payment_methods', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
 
 export default function Settings() {
   const { tab = 'general' } = useParams();
@@ -18,6 +18,7 @@ export default function Settings() {
       {tab === 'general' && <General />}
       {tab === 'currencies' && <Currencies />}
       {tab === 'tags' && <Tags />}
+      {tab === 'payment_methods' && <PaymentMethods />}
       {tab === 'codes' && <CodesSettings />}
       {tab === 'dashboard' && <DashboardSettings />}
       {tab === 'notifications' && <NotificationSettings />}
@@ -136,6 +137,36 @@ function Marketers() {
         </div>
       ))}
       {form && <EntityForm entity="marketers" item={form.id ? form : null} onClose={() => setForm(null)} />}
+    </div>
+  );
+}
+
+function PaymentMethods() {
+  const { data, changed, toast, toastError } = useApp();
+  const [form, setForm] = useState(null);
+  const list = data.payment_methods || [];
+  const del = async (m) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/payment_methods/' + m.id); toast(t('deleted')); changed(); };
+  const move = async (i, d) => {
+    const a = [...list]; const j = i + d; if (j < 0 || j >= a.length) return;
+    [a[i], a[j]] = [a[j], a[i]];
+    try { await Promise.all(a.map((m, k) => api.put('/payment_methods/' + m.id, { ...m, sort: k }))); changed(); } catch (e) { toastError(e); }
+  };
+  return (
+    <div className="card col" style={{ gap: 8 }}>
+      <div className="row between"><h3>{t('payment_methods')}</h3><button className="btn primary sm" onClick={() => setForm({})}>+ {t('add')}</button></div>
+      <div className="small muted">{t('payment_methods_hint')}</div>
+      {!list.length ? <Empty /> : list.map((m, i) => (
+        <div key={m.id} className="row between" style={{ padding: '7px 0', borderBottom: '1px solid var(--border)', opacity: m.active ? 1 : 0.5 }}>
+          <span>💳 <b>{m.name}</b>{!m.active && <span className="tiny muted"> · {t('closed')}</span>}</span>
+          <span className="row" style={{ gap: 2 }}>
+            <button className="btn sm ghost" disabled={i === 0} onClick={() => move(i, -1)}>▲</button>
+            <button className="btn sm ghost" disabled={i === list.length - 1} onClick={() => move(i, 1)}>▼</button>
+            <button className="btn sm ghost" onClick={() => setForm(m)}>✎</button>
+            <button className="btn sm ghost danger" onClick={() => del(m)}>🗑</button>
+          </span>
+        </div>
+      ))}
+      {form && <EntityForm entity="payment_methods" item={form.id ? form : null} preset={form.id ? undefined : { sort: list.length }} onClose={() => setForm(null)} />}
     </div>
   );
 }

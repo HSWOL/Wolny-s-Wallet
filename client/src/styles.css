@@ -159,8 +159,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .ms-pop { position: absolute; z-index: 50; top: calc(100% + 4px); inset-inline-start: 0; min-width: 100%; max-width: 320px; max-height: 300px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; }
 .ms-pop label { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: .9rem; }
 .ms-pop label:hover { background: var(--surface-2); }
-.split-row { display: grid; grid-template-columns: 1.3fr 1.2fr 1.2fr .9fr auto; gap: 6px; align-items: center; }
-@media (max-width: 640px) { .split-row { grid-template-columns: 1fr 1fr; } }
+.split-row { display: grid; grid-template-columns: 1.6fr 1.2fr .9fr auto; gap: 6px; align-items: center; }
+@media (max-width: 640px) { .split-row { grid-template-columns: 1fr 1fr; } .split-row > input:first-child { grid-column: 1 / -1; } }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
 .thumb { width: 84px; height: 84px; border-radius: 10px; border: 1px solid var(--border); overflow: hidden; position: relative; background: var(--surface-2); display: grid; place-items: center; font-size: .7rem; text-align: center; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
@@ -186,3 +186,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
   .content { padding: 0; max-width: none; }
   .card { box-shadow: none; border-color: #ccc; break-inside: avoid; }
 }
+
+/* privacy mode: hide amounts when someone is next to you */
+.privacy .num, .privacy .value, .privacy .recharts-cartesian-axis-tick-value, .privacy .recharts-tooltip-wrapper, .privacy .recharts-label, .privacy .recharts-pie-label-text { filter: blur(7px); user-select: none; }

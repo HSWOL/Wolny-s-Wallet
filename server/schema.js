@@ -168,6 +168,14 @@ const TABLES = [
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS payment_methods (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  sort INT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS goals (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(150) NOT NULL,
@@ -259,6 +267,7 @@ const COLUMNS = [
   ['codes', 'expires_at', 'DATE DEFAULT NULL'],
   ['codes', 'expired_at', 'DATE DEFAULT NULL'],
   ['codes', 'replaces_id', 'INT DEFAULT NULL'],
+  ['transactions', 'payment_method_id', 'INT DEFAULT NULL'],
 ];
 
 async function migrate() {
@@ -266,6 +275,13 @@ async function migrate() {
   for (const [table, col, def] of COLUMNS) {
     const has = await one('SELECT COUNT(*) c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [table, col]);
     if (!has.c) await q(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
+  // default payment methods (editable from settings)
+  const pmSeeded = await one("SELECT v FROM settings WHERE k='seeded_payment_methods'");
+  if (!pmSeeded) {
+    const defaults = ['كاش', 'Instapay', 'Online Payment', 'فيزا / كارت', 'تحويل بنكي', 'محفظة موبايل (فودافون كاش وغيره)', 'Apple Pay / Google Pay'];
+    for (const [i, name] of defaults.entries()) await q('INSERT INTO payment_methods (name, sort) VALUES (?,?)', [name, i]);
+    await q("INSERT INTO settings (k,v) VALUES ('seeded_payment_methods','true')");
   }
   // one-time fix: codes deleted before v1.1 left their payment and commission counted
   const fixed = await one("SELECT v FROM settings WHERE k='fix_deleted_code_tx'");

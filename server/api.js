@@ -76,6 +76,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
     investments: ctx.investments.map((i) => ({ ...i, ...inv[i.id], tx_count: counts.tx.investment?.[i.id] || 0 })),
     tags: ctx.tags.map((t) => ({ ...t, tx_count: counts.tx.tag?.[t.id] || 0 })),
     marketers: await q('SELECT * FROM marketers WHERE deleted_at IS NULL ORDER BY active DESC, name'),
+    payment_methods: await q('SELECT * FROM payment_methods WHERE deleted_at IS NULL ORDER BY sort, id'),
     badges: { notifications: unread.c, recurring: dueRec.c, codes: pendingCodes.c, duplicates: dups.length },
     today: L.today(),
   });
@@ -90,6 +91,7 @@ const ENTITIES = {
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
   goals: ['name', 'target', 'saved', 'wallet_id', 'deadline', 'notes'],
   marketers: ['name', 'phone', 'active', 'notes'],
+  payment_methods: ['name', 'active', 'sort'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
 };
 const NUMERIC = ['opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort'];
@@ -225,6 +227,7 @@ async function validateTx(body, settings) {
   t.due_date = ['lend', 'borrow'].includes(t.type) ? nul(body.due_date) : null;
   t.recurring_id = num(body.recurring_id);
   t.code_id = num(body.code_id);
+  t.payment_method_id = L.SEND_TYPES.includes(t.type) ? num(body.payment_method_id) : null;
 
   const needsWallet = !(t.type === 'income' && t.income_target !== 'wallet');
   if (needsWallet && !t.wallet_id) return { error: 'wallet_required' };
@@ -258,7 +261,7 @@ async function validateTx(body, settings) {
   return { t, splits: t.is_split ? splits : [], tagIds };
 }
 
-const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split'];
+const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id'];
 
 async function saveTx(cq, id, v) {
   const { t, splits, tagIds } = v;
@@ -572,7 +575,7 @@ r.post('/push/test', wrap(async (req, res) => {
 }));
 
 // ---------- trash ----------
-const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name' };
+const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name', payment_methods: 'name' };
 r.get('/trash', wrap(async (req, res) => {
   const out = [];
   for (const [entity, label] of Object.entries(TRASH)) {
@@ -638,7 +641,7 @@ r.get('/audit', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'goals', 'duplicate_reviews'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'goals', 'duplicate_reviews'];
 r.get('/backup', wrap(async (req, res) => {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };
   for (const t of BACKUP_TABLES) {

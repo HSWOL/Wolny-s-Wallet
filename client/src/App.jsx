@@ -67,12 +67,18 @@ function Topbar({ onMenu }) {
   const [q, setQ] = useState('');
   const theme = data.settings.theme || 'system';
   const nextTheme = { system: 'light', light: 'dark', dark: 'system' }[theme];
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('hide_amounts') === '1'; } catch { return false; } });
+  useEffect(() => {
+    document.documentElement.classList.toggle('privacy', hidden);
+    try { localStorage.setItem('hide_amounts', hidden ? '1' : '0'); } catch { /* ignore */ }
+  }, [hidden]);
   return (
     <header className="topbar">
       <button className="btn ghost icon show-m" onClick={onMenu} aria-label="menu">☰</button>
       <form className="search" onSubmit={(e) => { e.preventDefault(); nav('/transactions?q=' + encodeURIComponent(q)); }}>
         <input className="input" placeholder={t('search_ph')} value={q} onChange={(e) => setQ(e.target.value)} />
       </form>
+      <button className={`btn ghost icon${hidden ? ' on' : ''}`} title={hidden ? t('show_amounts') : t('hide_amounts')} aria-pressed={hidden} onClick={() => setHidden(!hidden)}>{hidden ? '🙈' : '👁️'}</button>
       <button className="btn ghost icon" title={t('theme')} onClick={() => saveSettings({ theme: nextTheme })}>{theme === 'dark' ? '🌙' : theme === 'light' ? '☀️' : '🌓'}</button>
       <button className="btn ghost sm" onClick={() => saveSettings({ language: lang === 'ar' ? 'en' : 'ar' })}>{lang === 'ar' ? 'EN' : 'ع'}</button>
       <NavLink to="/notifications" className="btn ghost icon" style={{ position: 'relative' }}>🔔{data.badges.notifications > 0 && <span className="badge" style={{ position: 'absolute', top: -2, insetInlineEnd: -4 }}>{data.badges.notifications}</span>}</NavLink>

@@ -15,6 +15,7 @@ const DEFAULTS = {
   categories: { name: '', kind: 'expense', parent_id: null, color: '', monthly_budget: '', notes: '' },
   tags: { name: '', color: '#2563eb' },
   marketers: { name: '', phone: '', active: true, notes: '' },
+  payment_methods: { name: '', active: true, sort: 0 },
   investments: { name: '', type: 'business', currency: '', start_date: '', status: 'active', notes: '' },
   goals: { name: '', target: '', saved: 0, wallet_id: null, deadline: '', notes: '' },
   recurring: { name: '', type: 'expense', amount: '', wallet_id: null, category_id: null, person_id: null, investment_id: null, frequency: 'monthly', every_n: 1, next_due: todayStr(), remind_days_before: 2, notify: true, active: true, notes: '' },
@@ -62,6 +63,9 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   if (entity === 'marketers') body = (<>
     <div className="grid g2">{text('name', t('name'))}{text('phone', t('phone'), 'tel')}</div>
     <label className="check"><input type="checkbox" checked={!!f.active} onChange={(e) => set({ active: e.target.checked })} />{t('active')}</label>{notes}</>);
+  if (entity === 'payment_methods') body = (<>
+    {text('name', t('name'))}
+    <label className="check"><input type="checkbox" checked={!!f.active} onChange={(e) => set({ active: e.target.checked })} />{t('active')}</label></>);
   if (entity === 'tags') body = <div className="grid g2">{text('name', t('name'))}{color()}</div>;
   if (entity === 'investments') body = (<>
     <div className="grid g2">{text('name', t('name'))}

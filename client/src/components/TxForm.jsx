@@ -13,7 +13,7 @@ const SEND = ['expense', 'transfer', 'lend', 'repay_out', 'invest_in'];
 const blank = () => ({
   type: 'expense', amount: '', date: todayStr(), wallet_id: null, to_wallet_id: null, to_amount: '', person_id: null, category_id: null,
   investment_id: null, income_target: 'wallet', fee: '', fee_mode: 'debt', funding_wallet_id: null, funding_fee: '', reference_no: '', notes: '',
-  due_date: '', tag_ids: [], splits: [], recurring_id: null,
+  due_date: '', tag_ids: [], splits: [], recurring_id: null, payment_method_id: null,
 });
 
 export default function TxForm() {
@@ -126,6 +126,14 @@ export default function TxForm() {
 
       <div className="grid g2">
         {needsWallet && <Field label={f.type === 'transfer' ? t('from') : t('wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} /></Field>}
+        {needsWallet && SEND.includes(f.type) && data.payment_methods?.length > 0 && (
+          <Field label={t('payment_method')}>
+            <select className="input" value={f.payment_method_id || ''} onChange={(e) => set({ payment_method_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">{t('none')}</option>
+              {data.payment_methods.filter((m) => m.active || m.id === f.payment_method_id).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </Field>
+        )}
         {f.type === 'transfer' && <Field label={t('to_wallet')}><WalletSelect value={f.to_wallet_id} onChange={(v) => set({ to_wallet_id: v })} exclude={f.wallet_id} /></Field>}
         {f.type === 'transfer' && toWallet && wallet && toWallet.currency !== wallet.currency && (
           <Field label={`${t('to_amount')} (${toWallet.currency})`}><input type="number" className="input" value={f.to_amount} onChange={(e) => set({ to_amount: e.target.value })} /></Field>
@@ -189,7 +197,6 @@ export default function TxForm() {
                   {f.splits.map((s, i) => (
                     <div key={i} className="split-row">
                       <input className="input" placeholder={t('split_label')} value={s.label || ''} onChange={(e) => { const sp = [...f.splits]; sp[i] = { ...s, label: e.target.value }; set({ splits: sp }); }} />
-                      <CategorySelect kind={f.type === 'income' ? 'income' : 'expense'} value={s.category_id} onChange={(v) => { const sp = [...f.splits]; sp[i] = { ...s, category_id: v }; set({ splits: sp }); }} />
                       <WalletSelect value={s.wallet_id} emptyLabel={`↺ ${wallet?.name || t('wallet')}`} onChange={(v) => { const sp = [...f.splits]; sp[i] = { ...s, wallet_id: v }; set({ splits: sp }); }} />
                       <input type="number" className="input" placeholder={t('amount')} value={s.amount} onChange={(e) => { const sp = [...f.splits]; sp[i] = { ...s, amount: e.target.value }; set({ splits: sp }); }} />
                       <button type="button" className="btn ghost icon" onClick={() => set({ splits: f.splits.filter((_, j) => j !== i) })}>✕</button>

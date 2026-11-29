@@ -82,3 +82,23 @@ export function fileToDataUrl(file, maxDim = 1800) {
     reader.readAsDataURL(file);
   });
 }
+
+// Link to the transactions page with filters and a date range pre-applied.
+export function txLink(filter = {}, range = null, title = '') {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) {
+    if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) continue;
+    p.set(k, Array.isArray(v) ? v.join(',') : String(v));
+  }
+  if (range && (range.from || range.to)) { p.set('from', range.from || ''); p.set('to', range.to || ''); }
+  if (title) p.set('title', title);
+  return '/transactions?' + p.toString();
+}
+// Date range covered by one report period key (day / week / month / year).
+export function periodToRange(key, group) {
+  if (!key) return null;
+  if (group === 'year') return { from: key + '-01-01', to: key + '-12-31' };
+  if (group === 'month') { const [y, m] = key.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return { from: key + '-01', to: `${key}-${String(last).padStart(2, '0')}` }; }
+  if (group === 'week') { const d = new Date(key + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 6); return { from: key, to: d.toISOString().slice(0, 10) }; }
+  return { from: key, to: key };
+}

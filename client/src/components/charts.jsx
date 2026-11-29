@@ -7,11 +7,11 @@ const rtl = () => document.dir === 'rtl';
 const compact = (v) => { const a = Math.abs(v); return a >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : a >= 1e3 ? (v / 1e3).toFixed(a >= 1e4 ? 0 : 1) + 'K' : String(Math.round(v)); };
 const axisProps = (group) => ({ x: { dataKey: 'period', tickFormatter: (v) => periodLabel(v, group), reversed: rtl(), tickLine: false, axisLine: false, minTickGap: 12 }, y: { orientation: rtl() ? 'right' : 'left', tickFormatter: compact, tickLine: false, axisLine: false, width: 48 } });
 
-export function BarsChart({ data, series, group = 'month', height = 260, stacked = false }) {
+export function BarsChart({ data, series, group = 'month', height = 260, stacked = false, onPeriod }) {
   const a = axisProps(group);
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <BarChart data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+      <BarChart data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }} onClick={onPeriod ? (e) => e && e.activeLabel && onPeriod(e.activeLabel) : undefined} style={onPeriod ? { cursor: 'pointer' } : undefined}>
         <CartesianGrid vertical={false} strokeDasharray="3 3" />
         <XAxis {...a.x} /><YAxis {...a.y} />
         <Tooltip content={<ChartTip labelFormatter={(v) => periodLabel(v, group)} />} cursor={{ fill: 'var(--surface-2)' }} />
@@ -21,12 +21,12 @@ export function BarsChart({ data, series, group = 'month', height = 260, stacked
   );
 }
 
-export function LinesChart({ data, series, group = 'month', height = 260, area = false }) {
+export function LinesChart({ data, series, group = 'month', height = 260, area = false, onPeriod }) {
   const a = axisProps(group);
   const C = area ? AreaChart : LineChart;
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <C data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+      <C data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }} onClick={onPeriod ? (e) => e && e.activeLabel && onPeriod(e.activeLabel) : undefined} style={onPeriod ? { cursor: 'pointer' } : undefined}>
         <CartesianGrid vertical={false} strokeDasharray="3 3" />
         <XAxis {...a.x} /><YAxis {...a.y} />
         <Tooltip content={<ChartTip labelFormatter={(v) => periodLabel(v, group)} />} />

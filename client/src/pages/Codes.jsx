@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, qs } from '../api';
 import { t } from '../i18n';
@@ -32,6 +32,9 @@ export default function Codes() {
   const activeMarketers = (data.marketers || []).filter((m) => m.active);
   const [rows, setRows] = useState(null);
   const [fil, setFil] = useState('pending');
+  const listRef = useRef(null);
+  const show = (state) => { setFil(state); setTimeout(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
+  const onCls = (state) => `card stat clickable${fil === state ? ' on' : ''}`;
   const [mFil, setMFil] = useState([]);
   const [q, setQ] = useState('');
   const [period, setPeriod] = useState({ period: 'all', from: '', to: '' });
@@ -129,13 +132,13 @@ export default function Codes() {
       </div>
       {!company && <div className="notice warn">{t('codes_company_missing')} → <Link to="/settings/codes">{t('settings')}</Link></div>}
       <div className="kpi-row">
-        <div className="card stat"><span className="label">{t('pending')}</span><span className="value num">{counts.pending}</span><span className="small muted num">{money(pendingTotal)}</span></div>
-        <div className="card stat clickable" onClick={() => setFil('needs_replacement')}><span className="label">{t('expired_needs_replacement')}</span><span className={`value num ${counts.needs_replacement ? 'warn' : ''}`}>{counts.needs_replacement}</span></div>
-        <div className="card stat"><span className="label">{t('paid')}</span><span className="value num">{counts.paid}</span></div>
+        <div className={onCls('pending')} onClick={() => show('pending')}><span className="label">{t('pending')}</span><span className="value num">{counts.pending}</span><span className="small muted num">{money(pendingTotal)}</span></div>
+        <div className={onCls('needs_replacement')} onClick={() => show('needs_replacement')}><span className="label">{t('expired_needs_replacement')}</span><span className={`value num ${counts.needs_replacement ? 'warn' : ''}`}>{counts.needs_replacement}</span></div>
+        <div className={onCls('paid')} onClick={() => show('paid')}><span className="label">{t('paid')}</span><span className="value num">{counts.paid}</span></div>
         {company && <Link to={`/people/${company.id}`} className="card stat clickable" style={{ color: 'inherit' }}><span className="label">{t('company_balance')} · {company.name}</span><span className={`value num ${company.balance >= 0 ? 'pos' : 'neg'}`}>{money(company.balance)}</span></Link>}
       </div>
 
-      <div className="card">
+      <div className="card" ref={listRef} style={{ scrollMarginTop: 80 }}>
         <div className="col" style={{ gap: 10, marginBottom: 10 }}>
           <div className="row wrap">
             <Seg value={fil} onChange={setFil} options={[{ value: 'pending', label: `${t('pending')} (${counts.pending})` }, { value: 'needs_replacement', label: `${t('needs_replacement')} (${counts.needs_replacement})` }, { value: 'paid', label: `${t('paid')} (${counts.paid})` }, { value: 'cancelled', label: t('cancelled') }, { value: 'all', label: t('all') }]} />

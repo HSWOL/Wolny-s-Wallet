@@ -58,9 +58,9 @@ h1 { font-size: 1.45rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; }
 .fab { position: fixed; inset-inline-end: 22px; bottom: 22px; width: 56px; height: 56px; border-radius: 18px; background: var(--accent); color: var(--on-accent); border: 0; font-size: 1.8rem; box-shadow: 0 8px 24px rgba(15, 118, 110, .35); cursor: pointer; z-index: 40; display: grid; place-items: center; }
 @media (max-width: 900px) {
   .sidebar { display: none; }
-  .sidebar.open { display: flex; position: fixed; z-index: 60; inset-inline-start: 0; top: 0; box-shadow: var(--shadow); }
+  .sidebar.open { display: flex; position: fixed; z-index: 60; inset-inline-start: 0; top: 0; box-shadow: var(--shadow); padding-top: calc(16px + env(safe-area-inset-top)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
   .content { padding: 14px 14px 96px; }
-  .topbar { padding: 10px 14px; }
+  .topbar { padding: calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left)); }
   .bottom-nav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--border); z-index: 30; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); justify-content: space-around; }
   .bottom-nav a, .bottom-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .68rem; color: var(--muted); background: none; border: 0; padding: 4px 0; cursor: pointer; }
   .bottom-nav a.active { color: var(--accent); }
@@ -148,7 +148,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .modal-body { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
 .modal-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--border); flex-wrap: wrap; }
-@media (max-width: 640px) { .modal-wrap { padding: 0; align-items: stretch; } .modal { border-radius: 0; min-height: 100%; max-width: none; } }
+@media (max-width: 640px) { .modal-wrap { padding: 0; align-items: stretch; } .modal { border-radius: 0; min-height: 100%; max-width: none; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); } }
 .toast-wrap { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .toast { background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 12px; box-shadow: var(--shadow); font-size: .9rem; }
 .toast.err { background: var(--neg); }
@@ -189,3 +189,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 
 /* privacy mode: hide amounts when someone is next to you */
 .privacy .num, .privacy .value, .privacy .recharts-cartesian-axis-tick-value, .privacy .recharts-tooltip-wrapper, .privacy .recharts-label, .privacy .recharts-pie-label-text { filter: blur(7px); user-select: none; }
+
+.card.stat.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.card.stat.clickable:hover { border-color: var(--accent); }

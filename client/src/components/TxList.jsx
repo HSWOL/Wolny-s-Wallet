@@ -61,7 +61,7 @@ export function TxRow({ tx, walletId, onClick }) {
   );
 }
 
-const EMPTY = { q: '', type: [], wallet_id: [], category_id: [], person_id: [], payment_method_id: [], investment_id: [], tag_id: [], tag_mode: 'any', currency: [], amount_min: '', amount_max: '', has_attachments: '', has_reference: '', has_fee: '', is_split: '', recurring: '', code: '', funded: '', due: '', income_target: '', sort: 'date', order: 'desc' };
+const EMPTY = { q: '', type: [], wallet_id: [], category_id: [], person_id: [], payment_method_id: [], investment_id: [], tag_id: [], tag_mode: 'any', currency: [], amount_min: '', amount_max: '', has_attachments: '', has_reference: '', has_fee: '', is_split: '', living: '', recurring: '', code: '', funded: '', due: '', income_target: '', sort: 'date', order: 'desc' };
 
 export function FilterPanel({ f, set, lock = {} }) {
   const { data } = useApp();
@@ -92,6 +92,11 @@ export function FilterPanel({ f, set, lock = {} }) {
       {yn('has_attachments', t('f_has_att'))}
       {yn('has_reference', t('f_has_ref'))}
       {yn('has_fee', t('f_has_fee'))}
+      <Field label={t('f_living')}>
+        <select className="input" value={f.living} onChange={(e) => set({ living: e.target.value })}>
+          <option value="">{t('any')}</option><option value="1">{t('living_only')}</option><option value="0">{t('debt_inv_only')}</option>
+        </select>
+      </Field>
       {yn('is_split', t('f_split'))}
       {yn('recurring', t('f_recurring'))}
       {yn('code', t('f_code'))}
@@ -151,10 +156,10 @@ export async function exportTxs(items, maps, format, filename = 'transactions') 
   }
 }
 
-export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', title, showSums = true, initialQ = '', exportName }) {
+export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName }) {
   const { maps, editTx, version, toastError } = useApp();
-  const [f, setF] = useState({ ...EMPTY, q: initialQ });
-  const [period, setPeriod] = useState({ period: initialPeriod, ...periodRange(initialPeriod) });
+  const [f, setF] = useState({ ...EMPTY, q: initialQ, ...(initialFilter || {}) });
+  const [period, setPeriod] = useState(initialRange ? { period: 'custom', ...initialRange } : { period: initialPeriod, ...periodRange(initialPeriod) });
   const [showF, setShowF] = useState(false);
   const [res, setRes] = useState(null);
   const [limit, setLimit] = useState(60);

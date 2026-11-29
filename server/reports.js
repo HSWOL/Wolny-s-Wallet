@@ -57,7 +57,7 @@ function build(ctx, f) {
   const byWallet = {};
   const byPerson = {};
   const invIncomeSeries = {};
-  let income = 0, expense = 0, fees = 0;
+  let income = 0, expense = 0, fees = 0, debtCosts = 0, invCosts = 0;
   const top = [];
 
   for (const t of txs) {
@@ -68,6 +68,7 @@ function build(ctx, f) {
     const ex = e.expense.reduce((a, x) => a + x.amount, 0);
     income += inc; expense += ex;
     fees += e.expense.filter((x) => x.fee).reduce((a, x) => a + x.amount, 0);
+    for (const x of e.other) { if (x.kind === 'debt') debtCosts += x.amount; else invCosts += x.amount; }
     if (row) { row.income += inc; row.expense += ex; }
     const base = n(t.amount) * n(t.rate);
     if (row) {
@@ -103,7 +104,7 @@ function build(ctx, f) {
       invIncomeSeries[t.investment_id] ||= Object.fromEntries(keys.map((kk) => [kk, 0]));
       if (k in invIncomeSeries[t.investment_id]) invIncomeSeries[t.investment_id][k] += base;
     }
-    if (t.type === 'expense') top.push({ id: t.id, date: t.date, amount: r2(base), category_id: t.category_id, notes: t.notes, wallet_id: t.wallet_id });
+    if (t.type === 'expense' && e.expense.length) top.push({ id: t.id, date: t.date, amount: r2(base), category_id: t.category_id, notes: t.notes, wallet_id: t.wallet_id });
   }
   for (const r of Object.values(series)) { r.net = r.income - r.expense; for (const kk of Object.keys(r)) if (typeof r[kk] === 'number') r[kk] = r2(r[kk]); }
 
@@ -171,6 +172,7 @@ function build(ctx, f) {
       income: r2(income), expense: r2(expense), net: r2(income - expense), fees: r2(fees), count: txs.length,
       savings_rate: income > 0 ? r2(((income - expense) / income) * 100) : null,
       daily_expense: r2(expense / days),
+      debt_costs: r2(debtCosts), investment_costs: r2(invCosts),
     },
     series: Object.values(series),
     expense_by_category: rollup(expByCat, expTx),

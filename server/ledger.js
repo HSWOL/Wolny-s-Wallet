@@ -55,7 +55,7 @@ async function loadAll({ includeDeleted = false } = {}) {
 // wallets: native currency deltas per wallet id. person/capital: base-currency deltas.
 // income/expense: base-currency report items.
 function effects(t) {
-  const e = { wallets: {}, person: 0, capital: 0, income: [], expense: [] };
+  const e = { wallets: {}, person: 0, capital: 0, income: [], expense: [], other: [] };
   const rate = n(t.rate) || 1;
   const amt = n(t.amount);
   const fee = n(t.fee);
@@ -79,7 +79,7 @@ function effects(t) {
     if (PERSON_TYPES.includes(t.type) && t.fee_mode !== 'wallet') {
       e.person += fee * rate; // fee charged to the person
     } else {
-      e.expense.push({ category_id: null, fee: true, amount: fee * rate });
+      costTo(e, t, { category_id: null, fee: true, amount: fee * rate });
     }
   }
   if (t.type === 'transfer') addW(t.to_wallet_id, t.to_amount != null && t.to_amount !== '' ? n(t.to_amount) : amt);
@@ -93,7 +93,7 @@ function effects(t) {
     }
     if (n(t.funding_fee)) {
       addW(t.funding_wallet_id, -n(t.funding_fee));
-      e.expense.push({ category_id: null, fee: true, amount: n(t.funding_fee) * rate });
+      costTo(e, t, { category_id: null, fee: true, amount: n(t.funding_fee) * rate });
     }
   }
 
@@ -111,11 +111,25 @@ function effects(t) {
       else e.income.push({ category_id: t.category_id, amount: amt * rate });
       break;
     case 'expense':
-      if (t.splits && t.splits.length) for (const s of t.splits) e.expense.push({ category_id: s.category_id || t.category_id, amount: n(s.amount) * rate });
-      else e.expense.push({ category_id: t.category_id, amount: amt * rate });
+      if (t.splits && t.splits.length) for (const s of t.splits) costTo(e, t, { category_id: s.category_id || t.category_id, amount: n(s.amount) * rate });
+      else costTo(e, t, { category_id: t.category_id, amount: amt * rate });
       break;
   }
   return e;
+}
+
+// Living expenses vs. money that belongs to debts or investments.
+// Debts (lend/borrow/repay + their fees), investments (invest_in/out, expenses linked to an
+// investment, codes) are never counted as spending: they go to e.other instead of e.expense.
+function costKind(t) {
+  if (PERSON_TYPES.includes(t.type)) return 'debt';
+  if (t.type === 'invest_in' || t.type === 'invest_out' || t.investment_id || t.code_id) return 'investment';
+  return null;
+}
+function costTo(e, t, entry) {
+  const kind = costKind(t);
+  if (kind) e.other.push({ ...entry, kind });
+  else e.expense.push(entry);
 }
 
 function walletBalances(ctx, { asOf = null } = {}) {
@@ -277,6 +291,8 @@ function filterTxs(ctx, f = {}) {
     if (f.has_reference === '1' && !t.reference_no) return false;
     if (f.has_reference === '0' && t.reference_no) return false;
     if (f.has_fee === '1' && !n(t.fee) && !n(t.funding_fee)) return false;
+    if (f.living === '1' && costKind(t)) return false;
+    if (f.living === '0' && !costKind(t)) return false;
     if (f.is_split === '1' && !t.is_split) return false;
     if (f.is_split === '0' && t.is_split) return false;
     if (f.income_target && t.income_target !== f.income_target) return false;

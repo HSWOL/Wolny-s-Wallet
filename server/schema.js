@@ -65,6 +65,15 @@ const TABLES = [
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS investment_installments (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  investment_id INT NOT NULL,
+  due_date DATE NOT NULL,
+  amount DECIMAL(16,2) NOT NULL,
+  label VARCHAR(120) DEFAULT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX (investment_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS investment_valuations (
   id INT AUTO_INCREMENT PRIMARY KEY,
   investment_id INT NOT NULL,
@@ -279,6 +288,11 @@ const DEFAULT_SETTINGS = {
 
 // Columns added after the first release (CREATE TABLE IF NOT EXISTS won't add them)
 const COLUMNS = [
+  ['investments', 'area_m2', 'DECIMAL(12,2) DEFAULT NULL'],
+  ['investments', 'price_per_m2', 'DECIMAL(16,2) DEFAULT NULL'],
+  ['investments', 'contract_price', 'DECIMAL(16,2) DEFAULT NULL'],
+  ['investments', 'unit_info', 'VARCHAR(255) DEFAULT NULL'],
+  ['investment_valuations', 'unit_price', 'DECIMAL(16,2) DEFAULT NULL'],
   ['codes', 'marketer_id', 'INT DEFAULT NULL'],
   ['codes', 'expires_at', 'DATE DEFAULT NULL'],
   ['codes', 'expired_at', 'DATE DEFAULT NULL'],

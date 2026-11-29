@@ -8,6 +8,7 @@ import { Money, Empty, Modal, Field } from '../components/ui';
 import EntityForm from '../components/EntityForm';
 import TxList from '../components/TxList';
 import EntityReport from '../components/EntityReport';
+import RealEstate from '../components/RealEstate';
 
 const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 
@@ -67,7 +68,7 @@ export function InvestmentDetail() {
           <button className="btn primary" onClick={() => openTx({ type: 'income', investment_id: inv.id })}>+ {t('add_income_from')}</button>
           <button className="btn" onClick={() => openTx({ type: 'invest_in', investment_id: inv.id })}>📈 {t('ts_invest_in')}</button>
           <button className="btn" onClick={() => openTx({ type: 'invest_out', investment_id: inv.id })}>📤 {t('ts_invest_out')}</button>
-          <button className="btn" onClick={() => setValForm({ date: todayStr(), value: inv.current_value, notes: '' })}>💹 {t('update_value')}</button>
+          {inv.type !== 'real_estate' && <button className="btn" onClick={() => setValForm({ date: todayStr(), value: inv.current_value, notes: '' })}>💹 {t('update_value')}</button>}
           <button className="btn" onClick={() => setEdit(true)}>✎</button>
           <button className="btn danger" onClick={del}>🗑</button>
         </div>
@@ -82,6 +83,7 @@ export function InvestmentDetail() {
         <div className="card stat"><span className="label">{t('reinvested')}</span><span className="value num">{money(inv.reinvested)}</span></div>
         <div className="card stat"><span className="label">{t('roi')}</span><span className="value num">{pct(inv.total_roi)}</span></div>
       </div>
+      {inv.type === 'real_estate' && <RealEstate inv={inv} />}
       <EntityReport filter={{ investment_id: inv.id }} extra={(r) => {
         const s = r.investments.find((x) => x.id === inv.id);
         return s ? <>
@@ -92,10 +94,10 @@ export function InvestmentDetail() {
       {vals.length > 0 && (
         <div className="card">
           <div className="card-head"><h3>{t('valuations')}</h3></div>
-          <table className="tbl"><tbody>{vals.map((v) => <tr key={v.id}><td>{fdate(v.date)}</td><td className="num">{money(v.value, inv.currency)}</td><td className="small muted">{v.notes}</td><td><button className="btn sm ghost" onClick={() => delVal(v.id)}>✕</button></td></tr>)}</tbody></table>
+          <table className="tbl"><tbody>{vals.map((v) => <tr key={v.id}><td>{fdate(v.date)}</td><td className="num">{money(v.value, inv.currency)}{v.unit_price ? <div className="tiny muted">{money(v.unit_price)} / {t('re_m2')}</div> : null}</td><td className="small muted">{v.notes}</td><td><button className="btn sm ghost" onClick={() => delVal(v.id)}>✕</button></td></tr>)}</tbody></table>
         </div>
       )}
-      <TxList preset={{ investment_id: inv.id }} lock={{ investment_id: true }} title={t('transactions')} exportName={`investment-${inv.name}`} />
+      <TxList preset={{ investment_id: inv.id }} lock={{ investment_id: true }} title={t('transactions')} exportName={`investment-${inv.name}`} invoiceFor={{ kind: 'investment', id: inv.id }} />
       {edit && <EntityForm entity="investments" item={inv} onClose={() => setEdit(false)} />}
       {valForm && (
         <Modal title={t('update_value')} onClose={() => setValForm(null)} footer={<><button className="btn" onClick={() => setValForm(null)}>{t('cancel')}</button><button className="btn primary" onClick={saveVal}>{t('save')}</button></>}>

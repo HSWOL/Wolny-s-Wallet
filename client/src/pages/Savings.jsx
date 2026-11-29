@@ -171,7 +171,7 @@ export function SavingDetail() {
         {payoutAmt !== null && <div className="card stat"><span className="label">{t('po_' + s.payout)}{s.payout_auto ? ' · ⚡ ' + t('auto') : ''}</span><span className="value num pos">{money(nx ? nx.amount : payoutAmt)}</span>{(nx?.date || nextPayout(s)) && <span className="tiny muted">{t('next_payout')}: {fdate(nx?.date || nextPayout(s))}</span>}</div>}
       </div>
       {s.notes && <div className="card small">{s.notes}</div>}
-      <TxList preset={{ savings_id: s.id }} lock={{ savings_id: true }} title={t('transactions')} exportName={`savings-${s.name}`} />
+      <TxList preset={{ savings_id: s.id }} lock={{ savings_id: true }} title={t('transactions')} exportName={`savings-${s.name}`} invoiceFor={{ kind: 'savings', id: s.id }} />
       {edit && <EntityForm entity="savings" item={s} onClose={() => setEdit(false)} />}
     </div>
   );

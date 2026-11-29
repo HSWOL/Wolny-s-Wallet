@@ -25,7 +25,7 @@ function rateOf(settings, code) {
 
 async function loadAll({ includeDeleted = false } = {}) {
   const del = includeDeleted ? '' : 'WHERE deleted_at IS NULL';
-  const [settings, wallets, people, categories, investments, tags, txs, splits, ttags, atts, vals, savings] = await Promise.all([
+  const [settings, wallets, people, categories, investments, tags, txs, splits, ttags, atts, vals, savings, installments] = await Promise.all([
     getSettings(),
     q(`SELECT * FROM wallets ${del} ORDER BY sort, id`),
     q(`SELECT * FROM people ${del} ORDER BY name`),
@@ -38,6 +38,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     q('SELECT transaction_id, COUNT(*) c FROM attachments GROUP BY transaction_id'),
     q('SELECT * FROM investment_valuations ORDER BY date, id'),
     q(`SELECT * FROM savings ${del} ORDER BY archived, id`),
+    q('SELECT * FROM investment_installments ORDER BY due_date, id').catch(() => []),
   ]);
   const splitMap = {};
   for (const s of splits) (splitMap[s.transaction_id] ||= []).push(s);
@@ -51,7 +52,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     t.attachments = attMap[t.id] || 0;
   }
   annotatePersonBalances(txs);
-  return { settings, wallets, people, categories, investments, tags, txs, valuations: vals, savings };
+  return { settings, wallets, people, categories, investments, tags, txs, valuations: vals, savings, installments };
 }
 
 // Effects of one transaction.
@@ -228,6 +229,32 @@ function investmentStats(ctx, { from = null, to = null } = {}) {
     if (v) for (const t of ctx.txs) if (t.investment_id === i.id && t.date > v.date && (!to || t.date <= to)) after += effects(t).capital;
     s.current_value = v ? n(v.value) * rateOf(ctx.settings, i.currency) + after : s.capital;
     s.valuation_date = v ? v.date : null;
+    // real estate: value = area × price per metre (entered by hand), minus the instalments still to pay
+    if (i.type === 'real_estate' && n(i.area_m2) > 0) {
+      const hist = (ctx.valuations || []).filter((x) => x.investment_id === i.id && x.unit_price != null && (!to || x.date <= to));
+      const unit = to && hist.length ? n(hist[hist.length - 1].unit_price) : n(i.price_per_m2) || (hist.length ? n(hist[hist.length - 1].unit_price) : 0);
+      const plan = (ctx.installments || []).filter((x) => x.investment_id === i.id);
+      const planTotal = plan.length ? plan.reduce((a, x) => a + n(x.amount), 0) : n(i.contract_price);
+      const paid = s.contributed - s.withdrawn;
+      s.unit_price = unit;
+      s.market_value = n(i.area_m2) * unit;
+      s.plan_total = planTotal;
+      s.paid = paid;
+      s.remaining = Math.max(0, planTotal - paid);
+      s.paid_pct = planTotal > 0 ? Math.min(100, (paid / planTotal) * 100) : null;
+      let cum = 0;
+      const today = new Date().toISOString().slice(0, 10);
+      s.next_installment = null; s.overdue = 0;
+      for (const x of plan) {
+        cum += n(x.amount);
+        if (cum - paid > 0.005) {
+          const left = Math.min(n(x.amount), cum - paid);
+          if (String(x.due_date).slice(0, 10) < today) s.overdue += left;
+          else if (!s.next_installment) s.next_installment = { date: String(x.due_date).slice(0, 10), amount: left, label: x.label };
+        }
+      }
+      if (unit > 0) { s.current_value = s.market_value - s.remaining; s.valuation_date = hist.length ? hist[hist.length - 1].date : s.valuation_date; }
+    }
     s.unrealized = s.current_value - s.capital;
     s.profit_total = s.income_total - s.expense_total;
     s.period_profit = s.period_income - s.period_expense;

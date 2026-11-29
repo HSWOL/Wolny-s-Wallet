@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { useApp, undoToast } from '../store';
 import { fdate, ftime, money, periodRange } from '../util';
 import InvoiceModal from './InvoiceModal';
+import AssetInvoiceModal from './AssetInvoiceModal';
 import { Modal, WalletSelect, CategorySelect, EntitySelect } from './ui';
 
 function dayLabel(d) {
@@ -198,7 +199,7 @@ function DayTxs({ date, params, walletId }) {
   );
 }
 
-export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName, invoicePerson = null }) {
+export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName, invoicePerson = null, invoiceFor = null }) {
   const { maps, editTx, version, toastError, toast, changed } = useApp();
   const [selMode, setSelMode] = useState(null); // 'invoice' | 'bulk'
   const [bulkEdit, setBulkEdit] = useState(false);
@@ -259,7 +260,7 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
             <button className={`btn ${activeCount ? 'primary' : ''}`} onClick={() => setShowF(!showF)}>⚙ {t('filters')}{activeCount ? ` (${activeCount})` : ''}</button>
             <div className="seg"><button type="button" className={view === 'cards' ? 'on' : ''} onClick={() => setView('cards')} title={t('view_cards')}>▦</button><button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} title={t('view_list')}>☰</button></div>
             <button className={`btn ${selMode === 'bulk' ? 'primary' : ''}`} onClick={() => (selMode === 'bulk' ? stopSel() : startSel('bulk'))}>☑ {selMode === 'bulk' ? t('cancel') : t('select')}</button>
-            {invoicePerson && <button className={`btn ${selMode === 'invoice' ? 'primary' : ''}`} onClick={() => (selMode === 'invoice' ? stopSel() : startSel('invoice'))}>🧾 {selMode === 'invoice' ? t('cancel') : t('make_invoice')}</button>}
+            {(invoicePerson || invoiceFor) && <button className={`btn ${selMode === 'invoice' ? 'primary' : ''}`} onClick={() => (selMode === 'invoice' ? stopSel() : startSel('invoice'))}>🧾 {selMode === 'invoice' ? t('cancel') : t('make_invoice')}</button>}
             <button className="btn" onClick={() => doExport('xlsx')} title={t('export_excel')}>⬇ Excel</button>
             <button className="btn hide-m" onClick={() => doExport('csv')}>CSV</button>
           </div>
@@ -328,7 +329,8 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
         </div>
       )}
       {bulkEdit && sel && <BulkEdit ids={[...sel]} onClose={() => setBulkEdit(false)} onDone={() => { setBulkEdit(false); stopSel(); changed(); }} />}
-      {invoice && <InvoiceModal personId={invoicePerson} ids={invoice} onClose={() => setInvoice(null)} />}
+      {invoice && invoicePerson && <InvoiceModal personId={invoicePerson} ids={invoice} onClose={() => setInvoice(null)} />}
+      {invoice && invoiceFor && <AssetInvoiceModal kind={invoiceFor.kind} id={invoiceFor.id} ids={invoice} onClose={() => setInvoice(null)} />}
       {res && res.total > res.items.length && <div className="row" style={{ justifyContent: 'center', marginTop: 10 }}><button className="btn" onClick={() => setLimit(limit + 100)}>{t('load_more')} ({res.items.length} {t('of')} {res.total})</button></div>}
     </div>
   );

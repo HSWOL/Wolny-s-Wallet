@@ -18,9 +18,32 @@ export default function Recurring() {
   const skip = async (r) => { try { await api.post(`/recurring/${r.id}/skip`); toast(t('saved')); changed(); } catch (e) { toastError(e); } };
   const del = async (r) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/recurring/' + r.id); undoToast('recurring', Number(r.id)); changed(); };
   const list = (rows || []).filter((r) => fil === 'all' || (fil === 'due' && days(r.next_due) <= r.remind_days_before && r.active) || (fil === 'inactive' && !r.active)).sort((a, b) => (a.next_due < b.next_due ? -1 : 1));
+  const PER_MONTH = { daily: 30.4375, weekly: 52 / 12, monthly: 1, yearly: 1 / 12 };
+  const monthly = (r) => (Number(r.amount) * (PER_MONTH[r.frequency] || 0)) / Math.max(1, Number(r.every_n) || 1);
+  const act = (rows || []).filter((r) => r.active);
+  const outM = act.filter((r) => r.type !== 'income').reduce((a, r) => a + monthly(r), 0);
+  const inM = act.filter((r) => r.type === 'income').reduce((a, r) => a + monthly(r), 0);
+  const monthEnd = today ? today.slice(0, 8) + String(new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0).getDate()).padStart(2, '0') : '';
+  const occ = (r) => { // how many times it falls due from its next date until the end of this month
+    let n = 0; const d = new Date(String(r.next_due).slice(0, 10) + 'T00:00:00Z'); const k = Math.max(1, Number(r.every_n) || 1);
+    for (let i = 0; i < 400 && d.toISOString().slice(0, 10) <= monthEnd; i++) {
+      n++;
+      if (r.frequency === 'daily') d.setUTCDate(d.getUTCDate() + k); else if (r.frequency === 'weekly') d.setUTCDate(d.getUTCDate() + 7 * k);
+      else if (r.frequency === 'monthly') d.setUTCMonth(d.getUTCMonth() + k); else d.setUTCFullYear(d.getUTCFullYear() + k);
+    }
+    return n;
+  };
+  const leftThisMonth = act.filter((r) => r.type !== 'income' && r.next_due).reduce((a, r) => a + Number(r.amount) * occ(r), 0);
   return (
     <>
       <div className="page-head"><div><h1>{t('recurring')}</h1><div className="sub">{t('recurring_hint')}</div></div><button className="btn primary" onClick={() => setForm({})}>+ {t('add')}</button></div>
+      {rows && act.length > 0 && (
+        <div className="kpi-row" style={{ marginBottom: 12 }}>
+          <div className="card stat"><span className="label">{t('rec_monthly_out')}</span><span className="value num neg">{money(outM)}</span><span className="tiny muted">{act.filter((r) => r.type !== 'income').length} {t('rec_items')}</span></div>
+          <div className="card stat"><span className="label">{t('rec_left_month')}</span><span className="value num">{money(leftThisMonth)}</span><span className="tiny muted">{t('rec_until')} {fdate(monthEnd)}</span></div>
+          {inM > 0 && <div className="card stat"><span className="label">{t('rec_monthly_in')}</span><span className="value num pos">{money(inM)}</span></div>}
+        </div>
+      )}
       <div style={{ marginBottom: 12 }}><Seg value={fil} onChange={setFil} options={[{ value: 'all', label: t('all') }, { value: 'due', label: t('due_items') }, { value: 'inactive', label: t('closed') }]} /></div>
       <div className="card">
         {!rows ? <Empty text={t('loading')} /> : !list.length ? <Empty /> : list.map((r) => {

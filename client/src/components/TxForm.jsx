@@ -3,7 +3,7 @@ import { api } from '../api';
 import { t } from '../i18n';
 import { useApp, undoToast } from '../store';
 import { fileToDataUrl, fdatetime, money, todayStr, nowTimeStr } from '../util';
-import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox } from './ui';
+import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox, NumInput } from './ui';
 import InvoiceModal from './InvoiceModal';
 import EntityForm from './EntityForm';
 import ReturnPreview from './ReturnPreview';
@@ -48,10 +48,10 @@ export default function TxForm() {
         setMore(!!(tx.reference_no || tx.fee > 0 || tx.funding_wallet_id || tx.is_split || tx.attachment_list?.length || tx.tag_ids?.length));
       }).catch((e) => { toastError(e); closeTx(); });
     } else {
-      const p = txModal.prefill || {};
+      const p = Object.fromEntries(Object.entries(txModal.prefill || {}).filter(([, v]) => v !== undefined));
       const defWallet = data.wallets.find((w) => !w.archived)?.id || null;
       setOrig(null);
-      setF({ ...blank(), wallet_id: defWallet, ...p, amount: p.amount ? String(p.amount) : '', client_uid: uid() });
+      setF({ ...blank(), wallet_id: defWallet, ...p, date: p.date || todayStr(), amount: p.amount ? String(p.amount) : '', client_uid: uid() });
       setUseSplit(false); setUseFunding(false); setMore(!!p.reference_no);
     }
   }, [txModal]); // eslint-disable-line
@@ -164,7 +164,7 @@ export default function TxForm() {
             {(data.savings || []).length ? <EntitySelect items={data.savings.filter((x) => !x.archived || x.id === f.savings_id)} value={f.savings_id} onChange={(v) => set({ savings_id: v })} emptyLabel={t('pick')} />
               : <button type="button" className="btn" onClick={() => setNewVault(true)}>+ {t('add')} {t('saving_vault')}</button>}
           </Field>
-          {hasQty && <Field label={qtyLabel}><input type="number" inputMode="decimal" step="0.01" className="input" value={f.quantity} onChange={(e) => set({ quantity: e.target.value })} /></Field>}
+          {hasQty && <Field label={qtyLabel}><NumInput value={f.quantity} onChange={(v) => set({ quantity: v })} /></Field>}
         </div>
         {vault && hasQty && mkt > 0 && (
           <div className="bal-box">
@@ -176,8 +176,8 @@ export default function TxForm() {
       </>}
 
       <div className={feeInMain ? 'grid g2 keep' : 'grid'}>
-        <Field label={`${t('amount')} (${cur})`}><input type="number" inputMode="decimal" step="0.01" className="input amt-input" value={f.amount} onChange={(e) => set({ amount: e.target.value })} autoFocus={!editing && !window.matchMedia('(pointer: coarse)').matches} /></Field>
-        {feeInMain && <Field label={`${t('workmanship')} (${cur})`}><input type="number" inputMode="decimal" className="input" value={f.fee} onChange={(e) => set({ fee: e.target.value })} /></Field>}
+        <Field label={`${t('amount')} (${cur})`}><NumInput className="amt-input" value={f.amount} onChange={(v) => set({ amount: v })} autoFocus={!editing && !window.matchMedia('(pointer: coarse)').matches} /></Field>
+        {feeInMain && <Field label={`${t('workmanship')} (${cur})`}><NumInput value={f.fee} onChange={(v) => set({ fee: v })} /></Field>}
       </div>
       <div className="grid g2 keep">
         <Field label={t('date')}><input type="date" className="input" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
@@ -206,7 +206,7 @@ export default function TxForm() {
         )}
         {f.type === 'transfer' && <Field label={t('to_wallet')}><WalletSelect value={f.to_wallet_id} onChange={(v) => set({ to_wallet_id: v })} exclude={f.wallet_id} /></Field>}
         {f.type === 'transfer' && toWallet && wallet && toWallet.currency !== wallet.currency && (
-          <Field label={`${t('to_amount')} (${toWallet.currency})`}><input type="number" className="input" value={f.to_amount} onChange={(e) => set({ to_amount: e.target.value })} /></Field>
+          <Field label={`${t('to_amount')} (${toWallet.currency})`}><NumInput value={f.to_amount} onChange={(v) => set({ to_amount: v })} /></Field>
         )}
         {['expense', 'income'].includes(f.type) && <Field label={t('category')}><CategorySelect kind={f.type} value={f.category_id} onChange={(v) => set({ category_id: v })} /></Field>}
         {(isDebt || (f.type === 'income' && f.income_target === 'receivable')) && <Field label={t('person')}><EntitySelect items={data.people} value={f.person_id} onChange={(v) => set({ person_id: v })} /></Field>}
@@ -250,7 +250,7 @@ export default function TxForm() {
         <div className="col" style={{ gap: 14 }}>
           <div className="grid g2 keep">
             <Field label={t('reference_no')}><input className="input" value={f.reference_no} onChange={(e) => set({ reference_no: e.target.value })} /></Field>
-            {(canFee || (isSave && !feeInMain)) && <Field label={`${t('fee')} (${cur})`}><input type="number" className="input" value={f.fee} onChange={(e) => set({ fee: e.target.value })} /></Field>}
+            {(canFee || (isSave && !feeInMain)) && <Field label={`${t('fee')} (${cur})`}><NumInput value={f.fee} onChange={(v) => set({ fee: v })} /></Field>}
           </div>
           {canFee && Number(f.fee) > 0 && isDebt && (
             <Field label={t('fee_mode')}><Seg value={f.fee_mode} onChange={(v) => set({ fee_mode: v })} options={[{ value: 'debt', label: t('fee_debt') }, { value: 'wallet', label: t('fee_wallet') }]} /></Field>
@@ -264,7 +264,7 @@ export default function TxForm() {
                   <div className="small muted">{t('funding_hint')}</div>
                   <div className="grid g2">
                     <Field label={t('funding_wallet')}><WalletSelect value={f.funding_wallet_id} onChange={(v) => set({ funding_wallet_id: v })} exclude={f.wallet_id} /></Field>
-                    <Field label={t('funding_fee')}><input type="number" className="input" value={f.funding_fee} onChange={(e) => set({ funding_fee: e.target.value })} /></Field>
+                    <Field label={t('funding_fee')}><NumInput value={f.funding_fee} onChange={(v) => set({ funding_fee: v })} /></Field>
                   </div>
                 </div>
               )}
@@ -281,7 +281,7 @@ export default function TxForm() {
                     <div key={i} className="split-row">
                       <input className="input" placeholder={t('split_label')} value={s.label || ''} onChange={(e) => { const sp = [...f.splits]; sp[i] = { ...s, label: e.target.value }; set({ splits: sp }); }} />
                       <WalletSelect value={s.wallet_id} emptyLabel={`↺ ${wallet?.name || t('wallet')}`} onChange={(v) => { const sp = [...f.splits]; sp[i] = { ...s, wallet_id: v }; set({ splits: sp }); }} />
-                      <input type="number" className="input" placeholder={t('amount')} value={s.amount} onChange={(e) => { const sp = [...f.splits]; sp[i] = { ...s, amount: e.target.value }; set({ splits: sp }); }} />
+                      <NumInput placeholder={t('amount')} value={s.amount} onChange={(v) => { const sp = [...f.splits]; sp[i] = { ...s, amount: v }; set({ splits: sp }); }} />
                       <button type="button" className="btn ghost icon" onClick={() => set({ splits: f.splits.filter((_, j) => j !== i) })}>✕</button>
                     </div>
                   ))}

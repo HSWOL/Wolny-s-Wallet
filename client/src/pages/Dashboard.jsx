@@ -10,7 +10,7 @@ import Favorites from '../components/Favorites';
 import { BarsChart, Donut, LinesChart } from '../components/charts';
 
 export function payRecurring(openTx, r) {
-  openTx({ type: r.type, amount: r.amount, wallet_id: r.wallet_id, category_id: r.category_id, person_id: r.person_id, investment_id: r.investment_id, recurring_id: r.id, notes: r.name, date: undefined });
+  openTx({ type: r.type, amount: r.amount, wallet_id: r.wallet_id, category_id: r.category_id, person_id: r.person_id, investment_id: r.investment_id, recurring_id: r.id, notes: r.name, date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) });
 }
 
 export default function Dashboard() {

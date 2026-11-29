@@ -93,14 +93,14 @@ const ENTITIES = {
   people: ['name', 'kind', 'phone', 'email', 'notes', 'invoice_from'],
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
-  investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
+  investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes', 'area_m2', 'price_per_m2', 'contract_price', 'unit_info'],
   savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'payout', 'start_date', 'payout_wallet_id', 'payout_auto', 'payout_target', 'color', 'notes', 'archived'],
   goals: ['name', 'target', 'saved', 'wallet_id', 'savings_id', 'deadline', 'notes'],
   marketers: ['name', 'phone', 'active', 'notes', 'invoice_from'],
   payment_methods: ['name', 'active', 'sort'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
 };
-const NUMERIC = ['opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort', 'karat', 'rate_pct', 'payout_wallet_id', 'savings_id'];
+const NUMERIC = ['area_m2', 'price_per_m2', 'contract_price', 'opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort', 'karat', 'rate_pct', 'payout_wallet_id', 'savings_id'];
 const BOOL = ['archived', 'notify', 'active', 'payout_auto'];
 
 function pick(entity, body) {
@@ -170,11 +170,32 @@ for (const entity of Object.keys(ENTITIES)) {
 // ---------- investment valuations ----------
 r.get('/investments/:id/valuations', wrap(async (req, res) => res.json(await q('SELECT * FROM investment_valuations WHERE investment_id=? ORDER BY date DESC, id DESC', [req.params.id]))));
 r.post('/investments/:id/valuations', wrap(async (req, res) => {
-  const { date, value, notes } = req.body || {};
+  const { date, notes } = req.body || {};
+  let { value } = req.body || {};
+  const unit = req.body?.unit_price !== undefined && req.body.unit_price !== '' ? Number(req.body.unit_price) : null;
+  if (unit !== null) { // real estate: price per metre × area
+    const inv = await one('SELECT area_m2 FROM investments WHERE id=?', [req.params.id]);
+    value = Number(inv?.area_m2 || 0) * unit;
+    const later = await one('SELECT id FROM investment_valuations WHERE investment_id=? AND unit_price IS NOT NULL AND date>?', [req.params.id, date]);
+    if (!later) await q('UPDATE investments SET price_per_m2=? WHERE id=?', [unit, req.params.id]);
+  }
   if (!date || value === undefined || value === '') return bad(res, 'value_required');
-  const result = await q('INSERT INTO investment_valuations (investment_id,date,value,notes) VALUES (?,?,?,?)', [req.params.id, date, Number(value), nul(notes)]);
+  const result = await q('INSERT INTO investment_valuations (investment_id,date,value,notes,unit_price) VALUES (?,?,?,?,?)', [req.params.id, date, Number(value), nul(notes), unit]);
   await audit('investment_valuations', result.insertId, 'create', null, req.body, `investment ${req.params.id}`);
   res.json({ ok: true, id: result.insertId });
+}));
+// payment plan (instalments) of an investment, e.g. a flat bought in instalments
+r.get('/investments/:id/installments', wrap(async (req, res) => res.json(await q('SELECT * FROM investment_installments WHERE investment_id=? ORDER BY due_date, id', [req.params.id]))));
+r.put('/investments/:id/installments', wrap(async (req, res) => {
+  const list = Array.isArray(req.body?.items) ? req.body.items : [];
+  const rows = list.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x.due_date || '')) && Number(x.amount) > 0).slice(0, 2000);
+  const before = await q('SELECT * FROM investment_installments WHERE investment_id=?', [req.params.id]);
+  await dbtx(async (cq) => {
+    await cq('DELETE FROM investment_installments WHERE investment_id=?', [req.params.id]);
+    for (const x of rows) await cq('INSERT INTO investment_installments (investment_id,due_date,amount,label) VALUES (?,?,?,?)', [req.params.id, x.due_date, Number(x.amount), x.label ? String(x.label).slice(0, 120) : null]);
+  });
+  await audit('investment_installments', Number(req.params.id), 'update', before, rows, `${rows.length} instalments`);
+  res.json(await q('SELECT * FROM investment_installments WHERE investment_id=? ORDER BY due_date, id', [req.params.id]));
 }));
 r.delete('/valuations/:id', wrap(async (req, res) => {
   const before = await one('SELECT * FROM investment_valuations WHERE id=?', [req.params.id]);
@@ -699,7 +720,7 @@ async function purge(entity, id) {
     await q('DELETE FROM attachments WHERE transaction_id=?', [id]);
   }
   if (entity === 'tags') await q('DELETE FROM transaction_tags WHERE tag_id=?', [id]);
-  if (entity === 'investments') await q('DELETE FROM investment_valuations WHERE investment_id=?', [id]);
+  if (entity === 'investments') { await q('DELETE FROM investment_valuations WHERE investment_id=?', [id]); await q('DELETE FROM investment_installments WHERE investment_id=?', [id]); }
   await q(`DELETE FROM ${entity} WHERE id=? AND deleted_at IS NOT NULL`, [id]);
 }
 r.delete('/trash/:entity/:id', wrap(async (req, res) => {
@@ -775,7 +796,7 @@ r.post('/gdrive/disconnect', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews'];
 const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive', 'applock'];
 async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };

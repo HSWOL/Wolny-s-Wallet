@@ -3,7 +3,7 @@ import { api } from '../api';
 import { t } from '../i18n';
 import { useApp } from '../store';
 import { todayStr } from '../util';
-import { Modal, Field, CategorySelect, EntitySelect, WalletSelect } from './ui';
+import { Modal, Field, CategorySelect, EntitySelect, WalletSelect, NumInput } from './ui';
 
 export const WALLET_TYPES = ['cash', 'bank', 'card', 'ewallet', 'savings', 'other'];
 export const INV_TYPES = ['business', 'stocks', 'gold', 'real_estate', 'certificate', 'partnership', 'crypto', 'other'];
@@ -51,7 +51,8 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
 
-  const text = (k, label, type = 'text') => <Field label={label}><input type={type} className="input" value={f[k] ?? ''} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
+  const NOT_MONEY = ['every_n', 'remind_days_before', 'karat', 'rate_pct', 'commission_pct', 'quantity'];
+  const text = (k, label, type = 'text') => <Field label={label}>{type === 'number' && !NOT_MONEY.includes(k) ? <NumInput value={f[k] ?? ''} onChange={(v) => set({ [k]: v })} /> : <input type={type} className="input" value={f[k] ?? ''} onChange={(e) => set({ [k]: e.target.value })} />}</Field>;
   const color = (k = 'color') => <Field label={t('color')}><input type="color" className="input" style={{ height: 40, padding: 4 }} value={f[k] || '#0f766e'} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
   const fromField = <Field label={t('invoice_from_custom')}><input className="input" value={f.invoice_from ?? ''} placeholder={data.settings.invoice_name || t('app_name')} onChange={(e) => set({ invoice_from: e.target.value })} /><div className="tiny muted">{t('invoice_from_hint')}</div></Field>;
   const notes = <Field label={t('notes')}><textarea className="input" value={f.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} /></Field>;
@@ -84,7 +85,11 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
     <div className="grid g2">{text('name', t('name'))}
       <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{INV_TYPES.map((x) => <option key={x} value={x}>{t('i_' + x)}</option>)}</select></Field>
       {curSel}{text('start_date', t('start_date'), 'date')}
-      <Field label={t('status')}><select className="input" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="active">{t('active')}</option><option value="closed">{t('closed')}</option></select></Field></div>{notes}</>);
+      <Field label={t('status')}><select className="input" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="active">{t('active')}</option><option value="closed">{t('closed')}</option></select></Field></div>
+    {f.type === 'real_estate' && <>
+      <div className="tiny muted">{t('re_hint')}</div>
+      <div className="grid g2">{text('unit_info', t('re_unit'))}{text('area_m2', t('re_area'), 'number')}{text('price_per_m2', t('re_price_m2'), 'number')}{text('contract_price', t('re_contract'), 'number')}</div>
+    </>}{notes}</>);
   if (entity === 'savings') body = (<>
     <div className="grid g2">{text('name', t('name'))}
       <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{SAVE_KINDS.map((x) => <option key={x} value={x}>{t('sk_' + x)}</option>)}</select></Field>

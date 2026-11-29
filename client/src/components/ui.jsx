@@ -4,18 +4,14 @@ import { t } from '../i18n';
 import { money, PERIODS, periodRange, curLabel } from '../util';
 import { useApp } from '../store';
 
+const EntityFormLazy = React.lazy(() => import('./EntityForm'));
 const modalStack = [];
 let ignorePops = 0;
 let modalSeq = 0;
 // Modals render on <body>, close with Escape, the ✕, a tap outside, the phone's back gesture,
 // and (for sheets) a swipe down.
-export function Modal({ title, onClose, children, footer, wide, sheet }) {
-  const key = useRef('m' + (++modalSeq));
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const box = useRef(null);
-  const wrap = useRef(null);
-  const drag = useRef(null);
+// Registers an overlay so Escape and the phone's back gesture close the top-most one.
+function useBackStack(key, closeRef) {
   useEffect(() => {
     const me = key.current;
     modalStack.push(me);
@@ -37,6 +33,16 @@ export function Modal({ title, onClose, children, footer, wide, sheet }) {
       if (window.history.state?.modal === me) { ignorePops++; window.history.back(); }
     };
   }, []);
+}
+
+export function Modal({ title, onClose, children, footer, wide, sheet }) {
+  const key = useRef('m' + (++modalSeq));
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const box = useRef(null);
+  const wrap = useRef(null);
+  const drag = useRef(null);
+  useBackStack(key, closeRef);
 
   const onTouchStart = (e) => {
     if (!sheet) return;
@@ -140,6 +146,7 @@ export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
   const { data } = useApp();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const [adding, setAdding] = useState(null);
   const cats = data.categories;
   const cur = cats.find((c) => c.id === value);
   const parent = cur?.parent_id ? cats.find((c) => c.id === cur.parent_id) : null;
@@ -163,7 +170,10 @@ export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
       </button>
       {open && (
         <Modal sheet title={t('category')} onClose={() => { setOpen(false); setQ(''); }} footer={<button type="button" className="btn primary" style={{ flex: 1 }} onClick={() => { setOpen(false); setQ(''); }}>{t('done')}</button>}>
-          <input className="input" placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="row" style={{ gap: 8 }}>
+            <input className="input" style={{ flex: 1 }} placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
+            <button type="button" className="btn" onClick={() => setAdding({ name: q.trim(), kind: kind || 'expense' })}>+ {t('new_category')}</button>
+          </div>
           <div className="cat-list">
             {allowEmpty && !ql && <button type="button" className={`cat-none${value == null ? ' on' : ''}`} onClick={() => pick(null)}>{t('none')}</button>}
             {roots.map((r) => {
@@ -188,6 +198,11 @@ export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
             })}
           </div>
         </Modal>
+      )}
+      {adding && (
+        <React.Suspense fallback={null}>
+          <EntityFormLazy entity="categories" preset={adding} onClose={() => setAdding(null)} onSaved={(row) => { setAdding(null); if (row?.id) pick(row.id); }} />
+        </React.Suspense>
       )}
     </>
   );
@@ -232,7 +247,24 @@ export function PeriodPicker({ value, onChange }) {
 
 export function Lightbox({ src, onClose }) {
   if (!src) return null;
-  return <div className="lightbox" onClick={onClose}><img src={src} alt="" /></div>;
+  return <LightboxView src={src} onClose={onClose} />;
+}
+function LightboxView({ src, onClose }) {
+  const key = useRef('m' + (++modalSeq));
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useBackStack(key, closeRef);
+  const drag = useRef(null);
+  const img = useRef(null);
+  const start = (e) => { if (e.touches.length === 1) drag.current = { y: e.touches[0].clientY, dy: 0 }; else drag.current = null; };
+  const move = (e) => { if (!drag.current || e.touches.length !== 1) return; drag.current.dy = e.touches[0].clientY - drag.current.y; if (img.current) img.current.style.transform = `translateY(${drag.current.dy}px)`; };
+  const end = () => { const d = drag.current; drag.current = null; if (img.current) img.current.style.transform = ''; if (d && Math.abs(d.dy) > 90) onClose(); };
+  return createPortal(
+    <div className="lightbox" onClick={(e) => e.target === e.currentTarget && onClose()} onTouchStart={start} onTouchMove={move} onTouchEnd={end}>
+      <button type="button" className="lb-x" onClick={onClose} aria-label={t('close')}>✕</button>
+      <a className="lb-open" href={src} target="_blank" rel="noreferrer" download>⬇</a>
+      <img ref={img} src={src} alt="" />
+    </div>, document.body);
 }
 
 export function ChartTip({ active, payload, label, labelFormatter, cur }) {
@@ -257,4 +289,47 @@ export const curOpt = (c) => `${c} – ${curLabel(c)}`;
 
 export function useConfirm() {
   return (msg) => window.confirm(msg);
+}
+
+// ---------- small calculator next to amount fields ----------
+function evalExpr(s) {
+  const e = String(s || '').replace(/[×x]/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/,/g, '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  if (!e.trim() || /[^0-9+\-*/().\s%]/.test(e)) return null;
+  try {
+    const v = Function('"use strict";return (' + e.replace(/(\d+(?:\.\d+)?)%/g, '($1/100)') + ')')();
+    return Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
+  } catch { return null; }
+}
+export function Calculator({ value, onUse, onClose }) {
+  const [x, setX] = useState(value ? String(value) : '');
+  const res = evalExpr(x);
+  const press = (k) => {
+    if (k === 'C') return setX('');
+    if (k === '⌫') return setX((s) => s.slice(0, -1));
+    if (k === '=') return res !== null && setX(String(res));
+    setX((s) => s + k);
+  };
+  const keys = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '0', '.', '%', '+', 'C', '(', ')', '⌫'];
+  const use = () => { if (res !== null) { onUse(String(res)); onClose(); } };
+  return (
+    <Modal sheet title={'🧮 ' + t('calculator')} onClose={onClose} footer={<button type="button" className="btn primary" style={{ flex: 1 }} disabled={res === null} onClick={use}>✓ {t('calc_use')} {res !== null ? money(res, false) : ''}</button>}>
+      <input className="input calc-display" dir="ltr" value={x} inputMode={window.matchMedia('(pointer: coarse)').matches ? 'none' : 'decimal'} autoFocus onChange={(e) => setX(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); use(); } }} />
+      <div className="calc-res num" dir="ltr">{res !== null && x !== String(res) ? '= ' + money(res, false) : ' '}</div>
+      <div className="calc-keys" dir="ltr">
+        {keys.map((k) => <button type="button" key={k} className={`btn${'÷×−+'.includes(k) ? ' op' : ''}${k === 'C' ? ' danger-soft' : ''}`} onClick={() => press(k)}>{k}</button>)}
+        <button type="button" className="btn primary eq" onClick={() => press('=')}>=</button>
+      </div>
+    </Modal>
+  );
+}
+// <input type=number> with a 🧮 button that opens the calculator.
+export function NumInput({ value, onChange, className = '', ...rest }) {
+  const [calc, setCalc] = useState(false);
+  return (
+    <div className="num-wrap">
+      <input type="number" inputMode="decimal" step="any" className={`input ${className}`} value={value ?? ''} onChange={(e) => onChange(e.target.value)} {...rest} />
+      <button type="button" className="calc-btn" tabIndex={-1} onClick={() => setCalc(true)} aria-label={t('calculator')}>🧮</button>
+      {calc && <Calculator value={value} onUse={onChange} onClose={() => setCalc(false)} />}
+    </div>
+  );
 }

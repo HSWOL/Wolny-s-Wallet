@@ -794,72 +794,45 @@ async function buildBackup({ attachments = false } = {}) {
 r.buildBackup = buildBackup;
 
 // ---------- automatic returns for savings vaults (certificates, money funds like Thndr) ----------
-const PAY_STEP = { daily: [1, 'd'], monthly: [1, 'm'], quarterly: [3, 'm'], semiannual: [6, 'm'], yearly: [12, 'm'] };
-const PAY_PER_YEAR = { daily: 365, monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 };
-function payDate(start, k, step) {
-  const [y, m, d] = String(start).slice(0, 10).split('-').map(Number);
-  if (step[1] === 'd') return new Date(Date.UTC(y, m - 1, d + k)).toISOString().slice(0, 10);
-  const mm = m - 1 + k * step[0];
-  const last = new Date(Date.UTC(y, mm + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, mm, Math.min(d, last))).toISOString().slice(0, 10);
-}
-async function runPayouts() {
-  const vaults = await q("SELECT * FROM savings WHERE deleted_at IS NULL AND archived=0 AND payout_auto=1 AND payout IS NOT NULL AND rate_pct > 0");
+const P = require('./payouts');
+// Recalculate every automatic return from the deposits themselves and make the stored return
+// transactions match: missing ones are added, changed ones updated, stale ones removed.
+// So any deposit added, edited or deleted (even back-dated) fixes its returns on the next run.
+async function runPayouts(onlyId) {
+  const vaults = await q("SELECT * FROM savings WHERE deleted_at IS NULL AND archived=0 AND payout_auto=1 AND payout IS NOT NULL AND rate_pct > 0" + (onlyId ? ' AND id=' + Number(onlyId) : ''));
   if (!vaults.length) return 0;
   const today = L.today();
   const settings = await L.getSettings();
+  const en = settings.language === 'en';
   const cats = await q("SELECT id, name, kind FROM categories WHERE deleted_at IS NULL AND kind <> 'expense'");
   const cat = cats.find((c) => /عائد|interest|return/i.test(c.name));
   const ctx = await L.loadAll();
   let made = 0;
   for (const sv of vaults) {
-    const step = PAY_STEP[sv.payout];
-    if (!step) continue;
-    // no start date: count from the first deposit
-    const firstIn = ctx.txs.filter((t) => t.savings_id === sv.id && t.type === 'save_in').map((t) => String(t.date).slice(0, 10)).sort()[0];
-    // a deposit dated before the start date means the money started earning then
-    const sd = sv.start_date ? String(sv.start_date).slice(0, 10) : null;
-    const start = String((sd && firstIn && firstIn < sd ? firstIn : sd) || firstIn || sv.created_at).slice(0, 10);
-    // never paid yet: catch up from the start date (a certificate added late gets its past returns)
-    const last = sv.last_payout ? String(sv.last_payout).slice(0, 10) : start;
-    const end = sv.maturity_date && String(sv.maturity_date).slice(0, 10) < today ? String(sv.maturity_date).slice(0, 10) : today;
-    const toVault = sv.payout_target !== 'wallet' || !sv.payout_wallet_id;
-    const en = settings.language === 'en';
-    // missed periods are grouped one transaction per month (each day still compounds on the previous one)
-    let group = null, lastDone = last;
-    const flush = async () => {
-      if (!group || !(group.amount > 0)) { group = null; return; }
-      const amount = Math.round(group.amount * 100) / 100;
-      const label = group.count > 1 ? (en ? ` (${group.count} ${sv.payout === 'daily' ? 'days' : 'periods'} to ${group.to})` : ` (${group.count} ${sv.payout === 'daily' ? 'يوم' : 'فترة'} لحد ${group.to})`) : '';
-      const body = { type: 'income', date: group.to, time: '09:00', amount, income_target: toVault ? 'savings' : 'wallet', savings_id: sv.id, wallet_id: toVault ? null : sv.payout_wallet_id, category_id: cat?.id || null, notes: (en ? 'Return · ' : 'عائد · ') + sv.name + label, client_uid: `pay-${sv.id}-${group.to}` };
-      group = null;
-      if (await one('SELECT id FROM transactions WHERE client_uid=?', [body.client_uid])) return;
+    const tv = P.toVault(sv);
+    const groups = P.groupEvents(sv, P.schedule(sv, P.flowsOf(sv, ctx.txs), today));
+    const existing = await q("SELECT id, client_uid, date, amount, income_target, wallet_id FROM transactions WHERE deleted_at IS NULL AND savings_id=? AND client_uid LIKE ?", [sv.id, `pay-${sv.id}-%`]);
+    const byUid = new Map(existing.map((x) => [x.client_uid, x]));
+    const keep = new Set();
+    for (const g of groups) {
+      keep.add(g.uid);
+      const label = sv.payout === 'daily'
+        ? (en ? ` (${g.count} days, ${g.from} → ${g.date})` : ` (${g.count} يوم من ${g.from} لحد ${g.date})`)
+        : '';
+      const body = { type: 'income', date: g.date, time: '09:00', amount: g.amount, income_target: tv ? 'savings' : 'wallet', savings_id: sv.id, wallet_id: tv ? null : sv.payout_wallet_id, category_id: cat?.id || null, notes: (en ? 'Return · ' : 'عائد · ') + sv.name + label };
+      const cur = byUid.get(g.uid);
+      if (cur && String(cur.date).slice(0, 10) === g.date && Math.abs(Number(cur.amount) - g.amount) < 0.005 && cur.income_target === body.income_target && (tv || Number(cur.wallet_id) === Number(sv.payout_wallet_id))) continue;
       const v = await validateTx(body, settings);
-      if (v.error) { console.error('payout', sv.id, v.error); return; }
-      const id = await dbtx(async (cq) => { const nid = await saveTx(cq, null, v); await cq('UPDATE transactions SET client_uid=? WHERE id=?', [body.client_uid, nid]); return nid; });
-      ctx.txs.push({ ...v.t, id, splits: [], amount, rate: 1 }); // so later periods compound on it
+      if (v.error) { console.error('payout', sv.id, v.error); continue; }
+      await dbtx(async (cq) => {
+        const id = await saveTx(cq, cur ? cur.id : null, v);
+        await cq('UPDATE transactions SET client_uid=? WHERE id=?', [g.uid, cur ? cur.id : id]);
+      });
       made++;
-    };
-    for (let k = 1, guard = 0; guard < 20000; k++, guard++) {
-      const d = payDate(start, k, step);
-      if (d > end) break;
-      if (d <= last) continue;
-      if (group && group.month !== d.slice(0, 7)) await flush();
-      // each day earns on the balance it held at the end of the day before, so money added
-      // in the middle of a period only earns for the days it was there
-      const prev = k === 1 ? start : payDate(start, k - 1, step);
-      const days = Math.max(1, Math.round((Date.parse(d) - Date.parse(prev)) / 86400000));
-      let amount = 0;
-      for (let i = 0; i < days; i++) {
-        const day = new Date(Date.parse(prev) + i * 86400000).toISOString().slice(0, 10);
-        const bal = Number(L.savingsStats(ctx, { asOf: day })[sv.id]?.value || 0) + (toVault && group && sv.payout === 'daily' ? group.amount : 0);
-        amount += (bal * Number(sv.rate_pct)) / 100 / PAY_PER_YEAR[sv.payout] / days;
-      }
-      group ||= { month: d.slice(0, 7), amount: 0, count: 0 };
-      group.amount += amount; group.count++; group.to = d;
-      lastDone = d;
     }
-    await flush();
+    const stale = existing.filter((x) => !keep.has(x.client_uid)).map((x) => x.id);
+    if (stale.length) { await q('UPDATE transactions SET deleted_at=NOW(), client_uid=NULL WHERE id IN (?)', [stale]); made += stale.length; }
+    const lastDone = groups.length ? groups[groups.length - 1].date : null;
     if (lastDone !== (sv.last_payout ? String(sv.last_payout).slice(0, 10) : null)) await q('UPDATE savings SET last_payout=? WHERE id=?', [lastDone, sv.id]);
   }
   if (made) await audit('savings', null, 'payout', null, null, `${made} returns`);
@@ -876,20 +849,30 @@ r.resetPayouts = resetPayouts;
 // A deposit/withdrawal dated in the past changes every return after it: recalculate, then catch up now.
 async function syncPayouts(rows) {
   try {
-    const touched = new Map();
-    for (const t of rows || []) {
-      if (!t || !t.savings_id || String(t.client_uid || '').startsWith('pay-')) continue;
-      const d = String(t.date).slice(0, 10);
-      if (!touched.has(t.savings_id) || d < touched.get(t.savings_id)) touched.set(t.savings_id, d);
-    }
-    if (!touched.size) return;
-    for (const [id, d] of touched) {
-      const sv = await one('SELECT id, payout_auto, last_payout FROM savings WHERE id=? AND deleted_at IS NULL', [id]);
-      if (sv?.payout_auto && sv.last_payout && d <= String(sv.last_payout).slice(0, 10)) await resetPayouts(id);
-    }
+    if (!(rows || []).some((t) => t && t.savings_id && !String(t.client_uid || '').startsWith('pay-'))) return;
     await runPayouts();
   } catch (e) { console.error('syncPayouts', e.message); }
 }
+// Next automatic payout of a vault (all its deposits together).
+r.get('/savings/:id/next', wrap(async (req, res) => {
+  const sv = await one('SELECT * FROM savings WHERE id=? AND deleted_at IS NULL', [req.params.id]);
+  if (!sv || !sv.payout || !(Number(sv.rate_pct) > 0)) return res.json({ next: null });
+  const ctx = await L.loadAll();
+  const today = L.today();
+  const end = new Date(Date.parse(today) + 400 * 86400000).toISOString().slice(0, 10);
+  const ev = P.schedule(sv, P.flowsOf(sv, ctx.txs), end).find((e) => e.date > today);
+  res.json({ next: ev ? { date: ev.date, amount: Math.round(ev.amount * 100) / 100 } : null });
+}));
+// What a deposit will earn, shown in the form before saving.
+r.post('/savings/:id/preview', wrap(async (req, res) => {
+  const sv = await one('SELECT * FROM savings WHERE id=? AND deleted_at IS NULL', [req.params.id]);
+  if (!sv) return res.status(404).json({ error: 'not_found' });
+  const b = req.body || {};
+  const amount = Number(b.amount) * Number(b.rate || 1);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? b.date : L.today();
+  if (!(amount > 0) || !sv.payout || !(Number(sv.rate_pct) > 0)) return res.json({ ok: false, auto: !!sv.payout_auto });
+  res.json({ ok: true, auto: !!sv.payout_auto, payout: sv.payout, rate_pct: Number(sv.rate_pct), date, ...P.preview(sv, { amount, date }, L.today()) });
+}));
 r.post('/savings/payouts/run', wrap(async (req, res) => res.json({ made: await runPayouts() })));
 r.get('/backup', wrap(async (req, res) => {
   const data = await buildBackup({ attachments: req.query.attachments === '1' });

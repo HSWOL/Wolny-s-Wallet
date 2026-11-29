@@ -135,6 +135,8 @@ export function SavingDetail() {
     const cat = data.categories.find((c) => c.kind !== 'expense' && /عائد|interest|return/i.test(c.name));
     openTx({ type: 'income', amount: payoutAmt || '', wallet_id: s.payout_wallet_id || undefined, category_id: cat?.id || null, notes: `${t('cert_return')} · ${s.name}` });
   };
+  const [nx, setNx] = useState(null);
+  useEffect(() => { if (s?.payout && s.rate_pct) api.get(`/savings/${s.id}/next`).then((r) => setNx(r.next)).catch(() => {}); }, [s?.id, s?.value, s?.rate_pct, s?.payout]); // eslint-disable-line
   useEffect(() => { if (s && sp.get('payout') === '1') { recordPayout(); sp.delete('payout'); setSp(sp, { replace: true }); } }, [s?.id]); // eslint-disable-line
   if (!s) return <Empty />;
   const del = async () => {
@@ -166,7 +168,7 @@ export function SavingDetail() {
         <div className="card stat"><span className="label">{t('withdrawn')}</span><span className="value num">{money(s.withdrawn || 0)}</span></div>
         {yearly !== null && <div className="card stat"><span className="label">{t('certificate_interest')}</span><span className="value num pos">{money(yearly)}</span></div>}
         {Number(s.returns) > 0 && <div className="card stat"><span className="label">{t('returns_total')}</span><span className="value num pos">{money(s.returns)}</span></div>}
-        {payoutAmt !== null && <div className="card stat"><span className="label">{t('po_' + s.payout)}{s.payout_auto ? ' · ⚡ ' + t('auto') : ''}</span><span className="value num pos">{money(payoutAmt)}</span>{nextPayout(s) && <span className="tiny muted">{t('next_payout')}: {fdate(nextPayout(s))}</span>}</div>}
+        {payoutAmt !== null && <div className="card stat"><span className="label">{t('po_' + s.payout)}{s.payout_auto ? ' · ⚡ ' + t('auto') : ''}</span><span className="value num pos">{money(nx ? nx.amount : payoutAmt)}</span>{(nx?.date || nextPayout(s)) && <span className="tiny muted">{t('next_payout')}: {fdate(nx?.date || nextPayout(s))}</span>}</div>}
       </div>
       {s.notes && <div className="card small">{s.notes}</div>}
       <TxList preset={{ savings_id: s.id }} lock={{ savings_id: true }} title={t('transactions')} exportName={`savings-${s.name}`} />

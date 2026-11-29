@@ -6,6 +6,7 @@ import { fileToDataUrl, fdatetime, money, todayStr, nowTimeStr } from '../util';
 import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox } from './ui';
 import InvoiceModal from './InvoiceModal';
 import EntityForm from './EntityForm';
+import ReturnPreview from './ReturnPreview';
 import { FAV_FIELDS } from './Favorites';
 import { enqueue, isNetErr, uid } from '../offline';
 
@@ -182,6 +183,7 @@ export default function TxForm() {
         <Field label={t('date')}><input type="date" className="input" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
         <Field label={t('time')}><input type="time" className="input" value={f.time ? String(f.time).slice(0, 5) : ''} onChange={(e) => set({ time: e.target.value })} /></Field>
       </div>
+      {f.type === 'save_in' && vault && <ReturnPreview vault={vault} amount={f.amount} date={f.date} rate={f.rate} />}
 
       {f.type === 'income' && (
         <Field label={t('income_target')}>

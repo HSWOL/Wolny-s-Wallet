@@ -374,3 +374,8 @@ html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 999
 .share-bar .btn { white-space: nowrap; }
 .inv-title, .inv-head .inv-muted, .inv-party .inv-muted, .inv-party b { white-space: nowrap; }
 .inv-split > span:first-child { min-width: 0; }
+
+.rp-box { background: var(--pos-soft); border: 1px solid color-mix(in srgb, var(--pos) 30%, transparent); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.rp-title { font-weight: 700; color: var(--pos); }
+.rp-amt { font-size: 15px; }
+.tiny.warn, .warn { color: var(--warn); }

@@ -2,6 +2,7 @@
 export const FEATURES = [
   { key: 'prayer', icon: '🕌' },
   { key: 'credit_cards', icon: '💳' },
+  { key: 'installments', icon: '🧾' },
   { key: 'merchants', icon: '🏪' },
   { key: 'subscriptions', icon: '🔁' },
   { key: 'statement_import', icon: '📥' },

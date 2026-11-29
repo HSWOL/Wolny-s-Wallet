@@ -9,6 +9,7 @@ import LockScreen from './components/LockScreen';
 import { favPrefill } from './components/Favorites';
 import { feat } from './features';
 import Warranties from './pages/Warranties';
+import Installments from './pages/Installments';
 import { clearOfflineData } from './offline';
 import Dashboard from './pages/Dashboard';
 import Transactions from './pages/Transactions';
@@ -44,6 +45,7 @@ const NAV = [
   { to: '/categories', ico: '🗂️', key: 'categories' },
   { to: '/merchants', ico: '🏪', key: 'merchants', feat: 'merchants' },
   { to: '/recurring', ico: '🔁', key: 'recurring', badge: 'recurring' },
+  { to: '/installments', ico: '🧾', key: 'installments', feat: 'installments' },
   { to: '/duplicates', ico: '👯', key: 'duplicates', badge: 'duplicates' },
   { to: '/reports', ico: '📊', key: 'reports' },
   { to: '/goals', ico: '🎯', key: 'goals' },
@@ -161,6 +163,7 @@ export default function App() {
             <Route path="/forecast" element={<Forecast />} />
             <Route path="/zakat" element={<Zakat />} />
             <Route path="/warranties" element={<Warranties />} />
+            <Route path="/installments" element={<Installments />} />
             <Route path="/recurring" element={<Recurring />} />
             <Route path="/codes" element={<Codes />} />
             <Route path="/duplicates" element={<Duplicates />} />

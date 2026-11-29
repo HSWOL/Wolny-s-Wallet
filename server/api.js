@@ -1,5 +1,6 @@
 const express = require('express');
 const { q, one, tx: dbtx } = require('./db');
+const installments = require('./installments');
 const insights = require('./insights');
 const L = require('./ledger');
 const reports = require('./reports');
@@ -112,7 +113,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
 const ENTITIES = {
   wallets: ['name', 'type', 'currency', 'opening_balance', 'color', 'low_balance', 'archived', 'notes', 'sort', 'credit_limit', 'statement_day', 'due_day', 'min_pay_pct', 'remind_days', 'bonus_per', 'bonus_value', 'fx_fee_pct', 'spend_limit', 'late_fee', 'interest_pct', 'bonus_expiry_months'],
   merchants: ['name', 'kind', 'category_id', 'color', 'notes'],
-  people: ['name', 'kind', 'phone', 'email', 'notes', 'invoice_from'],
+  people: ['name', 'kind', 'phone', 'email', 'notes', 'invoice_from', 'installment_provider'],
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes', 'area_m2', 'price_per_m2', 'contract_price', 'unit_info'],
@@ -892,7 +893,7 @@ r.post('/gdrive/disconnect', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'merchants', 'payment_methods', 'savings', 'goals', 'duplicate_reviews', 'prayer_log', 'fasting_log'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'merchants', 'payment_methods', 'savings', 'goals', 'installment_plans', 'duplicate_reviews', 'prayer_log', 'fasting_log'];
 const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive', 'applock'];
 async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };
@@ -965,6 +966,7 @@ async function resetPayouts(svId) {
 r.resetPayouts = resetPayouts;
 // A deposit/withdrawal dated in the past changes every return after it: recalculate, then catch up now.
 async function syncPayouts(rows) {
+  try { await installments.closeFinished(); } catch (e) { console.error('installments', e.message); }
   try { await closeFinishedPlans((rows || []).filter((t) => t && t.investment_id).map((t) => t.investment_id)); } catch (e) { console.error('plans', e.message); }
   try {
     if (!(rows || []).some((t) => t && t.savings_id && !String(t.client_uid || '').startsWith('pay-'))) return;
@@ -999,6 +1001,7 @@ r.post('/transactions/reconcile', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 // merchants that charge about the same amount every month and aren't in the recurring list yet
+installments.routes(r, { wrap, q, one, dbtx, validateTx, saveTx, audit, bad, L });
 r.get('/subscriptions/suggest', wrap(async (req, res) => {
   const ctx = await L.loadAll();
   const today = L.today();

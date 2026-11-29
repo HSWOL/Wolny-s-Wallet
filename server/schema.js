@@ -2,6 +2,33 @@ const { q, one } = require('./db');
 const bcrypt = require('bcryptjs');
 
 const TABLES = [
+`CREATE TABLE IF NOT EXISTS installment_plans (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  source VARCHAR(20) NOT NULL DEFAULT 'company',
+  person_id INT DEFAULT NULL,
+  card_wallet_id INT DEFAULT NULL,
+  wallet_id INT DEFAULT NULL,
+  category_id INT DEFAULT NULL,
+  merchant_id INT DEFAULT NULL,
+  price DECIMAL(16,2) NOT NULL DEFAULT 0,
+  down_payment DECIMAL(16,2) NOT NULL DEFAULT 0,
+  interest_pct DECIMAL(9,4) NOT NULL DEFAULT 0,
+  interest_mode VARCHAR(20) NOT NULL DEFAULT 'annual',
+  interest_amount DECIMAL(16,2) NOT NULL DEFAULT 0,
+  admin_fee DECIMAL(16,2) NOT NULL DEFAULT 0,
+  fee_mode VARCHAR(20) NOT NULL DEFAULT 'upfront',
+  months INT NOT NULL DEFAULT 1,
+  installment DECIMAL(16,2) NOT NULL DEFAULT 0,
+  total_debt DECIMAL(16,2) NOT NULL DEFAULT 0,
+  start_date DATE NOT NULL,
+  first_due DATE NOT NULL,
+  recurring_id INT DEFAULT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS users (
   id INT AUTO_INCREMENT PRIMARY KEY,
   username VARCHAR(100) NOT NULL UNIQUE,
@@ -343,6 +370,8 @@ const COLUMNS = [
   ['transactions', 'is_cashback', 'TINYINT(1) NOT NULL DEFAULT 0'],
   ['transactions', 'warranty_until', 'DATE DEFAULT NULL'],
   ['transactions', 'warranty_item', 'VARCHAR(120) DEFAULT NULL'],
+  ['transactions', 'installment_id', 'INT DEFAULT NULL'],
+  ['people', 'installment_provider', 'TINYINT(1) NOT NULL DEFAULT 0'],
   ['investments', 'area_m2', 'DECIMAL(12,2) DEFAULT NULL'],
   ['investments', 'price_per_m2', 'DECIMAL(16,2) DEFAULT NULL'],
   ['investments', 'contract_price', 'DECIMAL(16,2) DEFAULT NULL'],

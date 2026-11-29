@@ -48,6 +48,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     t.tag_ids = tagMap[t.id] || [];
     t.attachments = attMap[t.id] || 0;
   }
+  annotatePersonBalances(txs);
   return { settings, wallets, people, categories, investments, tags, txs, valuations: vals };
 }
 
@@ -142,6 +143,32 @@ function walletBalances(ctx, { asOf = null } = {}) {
   }
   for (const k of Object.keys(bal)) bal[k] = r2(bal[k]);
   return bal;
+}
+
+// chronological key: date, then time (untimed first), then id
+const chrono = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.time || '') < (b.time || '') ? -1 : (a.time || '') > (b.time || '') ? 1 : a.id - b.id);
+
+// Each debt transaction gets the person's balance right after it (later transactions don't change it).
+function annotatePersonBalances(txs) {
+  const run = {};
+  for (const t of txs.filter((x) => x.person_id && !x.deleted_at).sort(chrono)) {
+    const p = effects(t).person;
+    t.person_balance_before = r2(run[t.person_id] || 0);
+    run[t.person_id] = (run[t.person_id] || 0) + p;
+    t.person_balance_after = r2(run[t.person_id]);
+  }
+}
+
+// Balance with a person from transactions strictly before a moment (date + optional time).
+function personBalanceBefore(ctx, personId, date, time = null, excludeId = null) {
+  let bal = 0;
+  const key = { date, time: time || '99:99', id: Infinity };
+  for (const t of ctx.txs) {
+    if (t.person_id !== personId || t.id === excludeId) continue;
+    if (chrono(t, key) >= 0) continue;
+    bal += effects(t).person;
+  }
+  return r2(bal);
 }
 
 function personBalances(ctx, { asOf = null } = {}) {
@@ -251,6 +278,7 @@ function filterTxs(ctx, f = {}) {
   const walletIds = arr(f.wallet_id);
   const personIds = arr(f.person_id);
   const pmIds = arr(f.payment_method_id);
+  const idList = arr(f.ids);
   const invIds = arr(f.investment_id);
   const tagIds = arr(f.tag_id);
   let catIds = null;
@@ -265,6 +293,7 @@ function filterTxs(ctx, f = {}) {
   const max = f.amount_max !== undefined && f.amount_max !== '' ? Number(f.amount_max) : null;
 
   return ctx.txs.filter((t) => {
+    if (idList.length && !idList.includes(t.id)) return false;
     if (types.length && !types.includes(t.type)) return false;
     if (f.from && t.date < f.from) return false;
     if (f.to && t.date > f.to) return false;
@@ -349,4 +378,4 @@ function addPeriod(dateStr, freq, every = 1) {
   return d.toISOString().slice(0, 10);
 }
 
-module.exports = { TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, addPeriod, n, r2 };
+module.exports = { TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, personBalanceBefore, chrono, addPeriod, n, r2 };

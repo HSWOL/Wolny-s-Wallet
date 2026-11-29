@@ -34,8 +34,8 @@ export function Modal({ title, onClose, children, footer, wide }) {
 
 export const Field = ({ label, children, className = '' }) => <label className={`field ${className}`}><span>{label}</span>{children}</label>;
 
-export function Seg({ value, onChange, options }) {
-  return <div className="seg">{options.map((o) => <button type="button" key={o.value} className={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)}>{o.label}</button>)}</div>;
+export function Seg({ value, onChange, options, big }) {
+  return <div className={`seg${big ? ' big' : ''}`}>{options.map((o) => <button type="button" key={o.value} className={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)}>{o.label}</button>)}</div>;
 }
 
 export function MultiSelect({ options, value = [], onChange, placeholder }) {
@@ -121,7 +121,7 @@ export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
       </button>
       {open && (
         <Modal title={t('category')} onClose={() => { setOpen(false); setQ(''); }}>
-          <input className="input" autoFocus placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input" placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="cat-list">
             {allowEmpty && !ql && <button type="button" className={`cat-none${value == null ? ' on' : ''}`} onClick={() => pick(null)}>{t('none')}</button>}
             {roots.map((r) => {

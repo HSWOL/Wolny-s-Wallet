@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { useApp } from '../store';
 import { Field, Seg, EntitySelect, CategorySelect, Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
+import { fdatetime } from '../util';
 
 const TABS = ['general', 'currencies', 'tags', 'payment_methods', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
 
@@ -23,7 +24,7 @@ export default function Settings() {
       {tab === 'dashboard' && <DashboardSettings />}
       {tab === 'notifications' && <NotificationSettings />}
       {tab === 'security' && <Security />}
-      {tab === 'backup' && <Backup />}
+      {tab === 'backup' && <div className="col" style={{ gap: 16 }}><GoogleDrive /><Backup /></div>}
     </>
   );
 }
@@ -294,6 +295,66 @@ function Backup() {
       <div className="nav-sep" />
       <label className="btn" style={{ alignSelf: 'flex-start' }}>📂 {t('restore')}<input type="file" accept="application/json,.json" hidden onChange={(e) => restore(e.target.files[0])} /></label>
       <div className="notice warn small">{t('restore_warn')}</div>
+    </div>
+  );
+}
+
+function GoogleDrive() {
+  const { toast, toastError } = useApp();
+  const [st, setSt] = useState(null);
+  const [cid, setCid] = useState('');
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [showSetup, setShowSetup] = useState(false);
+  const load = () => api.get('/gdrive').then((r) => { setSt(r); setCid(r.client_id || ''); setShowSetup(!r.configured); }).catch(toastError);
+  useEffect(() => {
+    load();
+    const g = new URLSearchParams(window.location.search).get('gdrive');
+    if (g) { if (g === 'ok') toast(t('gd_connected_ok')); else toast(t('gd_connect_failed') + ': ' + g, 'err'); window.history.replaceState(null, '', window.location.pathname); }
+  }, []); // eslint-disable-line
+  const put = async (body) => { try { setSt(await api.put('/gdrive', body)); toast(t('saved')); } catch (e) { toastError(e); } };
+  const run = async () => { setBusy(true); try { const r = await api.post('/gdrive/run'); toast(t('gd_done') + ' ' + r.file); load(); } catch (e) { toastError(e); load(); } finally { setBusy(false); } };
+  if (!st) return null;
+  return (
+    <div className="card col" style={{ gap: 12, maxWidth: 560 }}>
+      <div className="row between"><h3>☁️ {t('gd_title')}</h3>{st.connected && <span className="chip pos">✓ {st.email || t('gd_connected')}</span>}</div>
+      <div className="small muted">{t('gd_hint')}</div>
+      {st.connected ? (
+        <>
+          <label className="check"><input type="checkbox" checked={st.enabled} onChange={(e) => put({ enabled: e.target.checked })} />{t('gd_daily')}</label>
+          <div className="grid g2 keep">
+            <Field label={t('gd_hour')}><select className="input" value={st.hour} onChange={(e) => put({ hour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}</select></Field>
+            <Field label={t('gd_keep')}><select className="input" value={st.keep} onChange={(e) => put({ keep: Number(e.target.value) })}>{[7, 14, 30, 60, 90, 180, 365].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+          </div>
+          {st.last_run && <div className={`small ${st.last_status === 'ok' ? 'pos' : 'neg'}`}>{t('gd_last')}: {fdatetime(st.last_run)} · {st.last_status === 'ok' ? `✓ ${st.last_file}` : st.last_status}</div>}
+          <div className="row">
+            <button className="btn primary" disabled={busy} onClick={run}>☁️ {busy ? t('loading') : t('gd_now')}</button>
+            <button className="btn ghost danger" onClick={async () => { if (window.confirm(t('gd_disconnect') + '?')) { await api.post('/gdrive/disconnect'); load(); } }}>{t('gd_disconnect')}</button>
+          </div>
+        </>
+      ) : st.configured && !showSetup ? (
+        <div className="row">
+          <a className="btn primary" href="/api/gdrive/connect">🔗 {t('gd_connect')}</a>
+          <button className="btn ghost sm" onClick={() => setShowSetup(true)}>{t('gd_edit_keys')}</button>
+        </div>
+      ) : null}
+      {(!st.connected && showSetup) && (
+        <div className="col" style={{ gap: 10 }}>
+          <ol className="small" style={{ paddingInlineStart: 18, margin: 0, lineHeight: 1.9 }}>
+            <li>{t('gd_s1')} <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">console.cloud.google.com</a></li>
+            <li>{t('gd_s2')} <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Drive API</a></li>
+            <li>{t('gd_s3')} <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">OAuth consent screen</a></li>
+            <li>{t('gd_s4')} <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients → Create client</a></li>
+            <li>{t('gd_s5')}<div className="row" style={{ gap: 6, marginTop: 4 }}><code style={{ direction: 'ltr', overflowWrap: 'anywhere', background: 'var(--surface-2)', padding: '4px 8px', borderRadius: 8 }}>{st.redirect_uri}</code><button className="btn sm" onClick={() => { navigator.clipboard?.writeText(st.redirect_uri); toast(t('copied')); }}>{t('copy')}</button></div></li>
+            <li>{t('gd_s6')}</li>
+          </ol>
+          <Field label="Client ID"><input className="input" style={{ direction: 'ltr' }} value={cid} onChange={(e) => setCid(e.target.value)} /></Field>
+          <Field label="Client secret"><input className="input" style={{ direction: 'ltr' }} type="password" placeholder={st.configured ? '••••••••' : ''} value={secret} onChange={(e) => setSecret(e.target.value)} /></Field>
+          <div className="row">
+            <button className="btn primary" disabled={!cid || (!secret && !st.configured)} onClick={async () => { await put({ client_id: cid, client_secret: secret }); setSecret(''); setShowSetup(false); load(); }}>{t('save')}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

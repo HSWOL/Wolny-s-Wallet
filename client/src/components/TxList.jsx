@@ -3,6 +3,7 @@ import { api, qs } from '../api';
 import { t } from '../i18n';
 import { useApp } from '../store';
 import { fdate, ftime, money, periodRange } from '../util';
+import InvoiceModal from './InvoiceModal';
 import { MultiSelect, PeriodPicker, categoryOptions, typeClass, typeIcon, Empty, Field } from './ui';
 
 const TYPES = ['expense', 'income', 'transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'invest_out'];
@@ -45,6 +46,11 @@ export function TxRow({ tx, walletId, onClick }) {
           {tx.funding_wallet_id && <span>· ⇄ {maps.wallets[tx.funding_wallet_id]?.name}</span>}
           {tx.payment_method_id && maps.payment_methods?.[tx.payment_method_id] && <span className="chip">💳 {maps.payment_methods[tx.payment_method_id].name}</span>}
           {tx.notes && <span style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>· {tx.notes}</span>}
+          {tx.person_id && tx.person_balance_after !== undefined && (
+            <span className={`bal-after ${tx.person_balance_after > 0.004 ? 'pos' : tx.person_balance_after < -0.004 ? 'neg' : 'muted'}`}>
+              · {t('balance_after')}: <span className="num">{money(Math.abs(tx.person_balance_after))}</span> {tx.person_balance_after > 0.004 ? t('owes_you_short') : tx.person_balance_after < -0.004 ? t('you_owe_short') : ''}
+            </span>
+          )}
           {tx.reference_no && <span className="chip"># {tx.reference_no}</span>}
           {tx.tag_ids?.map((id) => maps.tags[id] && <span key={id} className="chip"><span className="dot" style={{ background: maps.tags[id].color || 'var(--accent)' }} />{maps.tags[id].name}</span>)}
           {tx.attachments > 0 && <span>📎{tx.attachments}</span>}
@@ -157,11 +163,14 @@ export async function exportTxs(items, maps, format, filename = 'transactions') 
   }
 }
 
-export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName }) {
+export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName, invoicePerson = null }) {
   const { maps, editTx, version, toastError } = useApp();
   const [f, setF] = useState({ ...EMPTY, q: initialQ, ...(initialFilter || {}) });
   const [period, setPeriod] = useState(initialRange ? { period: 'custom', ...initialRange } : { period: initialPeriod, ...periodRange(initialPeriod) });
   const [showF, setShowF] = useState(false);
+  const [sel, setSel] = useState(null); // invoice selection (Set of ids) or null
+  const [invoice, setInvoice] = useState(null);
+  const toggleSel = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [res, setRes] = useState(null);
   const [limit, setLimit] = useState(60);
   const set = (p) => { setF((x) => ({ ...x, ...p })); setLimit(60); };
@@ -192,6 +201,7 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
           <div className="row wrap" style={{ marginInlineStart: 'auto' }}>
             <PeriodPicker value={period} onChange={(p) => { setPeriod(p); setLimit(60); }} />
             <button className={`btn ${activeCount ? 'primary' : ''}`} onClick={() => setShowF(!showF)}>⚙ {t('filters')}{activeCount ? ` (${activeCount})` : ''}</button>
+            {invoicePerson && <button className={`btn ${sel ? 'primary' : ''}`} onClick={() => setSel(sel ? null : new Set())}>🧾 {sel ? t('cancel') : t('make_invoice')}</button>}
             <button className="btn" onClick={() => doExport('xlsx')} title={t('export_excel')}>⬇ Excel</button>
             <button className="btn hide-m" onClick={() => doExport('csv')}>CSV</button>
           </div>
@@ -212,8 +222,22 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
       <div className="list" style={{ marginTop: 8 }}>
         {!res && <Empty text={t('loading')} />}
         {res && !res.items.length && <Empty text={activeCount || f.q ? t('no_results') : t('empty')} />}
-        {res && res.items.map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} onClick={() => editTx(tx.id)} />)}
+        {sel && <div className="notice small">{t('select_for_invoice')}</div>}
+        {res && res.items.map((tx) => sel ? (
+          <label key={tx.id} className={`sel-row${sel.has(tx.id) ? ' on' : ''}`}>
+            <input type="checkbox" checked={sel.has(tx.id)} onChange={() => toggleSel(tx.id)} />
+            <div className="grow" style={{ pointerEvents: 'none' }}><TxRow tx={tx} walletId={walletId} /></div>
+          </label>
+        ) : <TxRow key={tx.id} tx={tx} walletId={walletId} onClick={() => editTx(tx.id)} />)}
       </div>
+      {sel && (
+        <div className="sel-bar">
+          <span>{sel.size} {t('selected_n')}</span>
+          <button className="btn sm ghost" onClick={() => setSel(new Set(res?.items.map((x) => x.id) || []))}>{t('select_all')}</button>
+          <button className="btn primary" disabled={!sel.size} onClick={() => setInvoice([...sel])}>🧾 {t('make_invoice')}</button>
+        </div>
+      )}
+      {invoice && <InvoiceModal personId={invoicePerson} ids={invoice} onClose={() => setInvoice(null)} />}
       {res && res.total > res.items.length && <div className="row" style={{ justifyContent: 'center', marginTop: 10 }}><button className="btn" onClick={() => setLimit(limit + 100)}>{t('load_more')} ({res.items.length} {t('of')} {res.total})</button></div>}
     </div>
   );

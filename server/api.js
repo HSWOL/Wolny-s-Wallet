@@ -32,11 +32,11 @@ r.post('/auth/password', wrap(auth.changePassword));
 r.get('/settings', wrap(async (req, res) => res.json(await publicSettings())));
 async function publicSettings() {
   const s = await L.getSettings();
-  delete s.jwt_secret; delete s.vapid; delete s.seeded;
+  delete s.jwt_secret; delete s.vapid; delete s.seeded; delete s.gdrive;
   return s;
 }
 r.put('/settings', wrap(async (req, res) => {
-  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day'];
+  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name'];
   for (const [k, v] of Object.entries(req.body || {})) {
     if (!allowed.includes(k)) continue;
     await q('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, JSON.stringify(v)]);
@@ -52,7 +52,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
   const pb = L.personBalances(ctx);
   const inv = L.investmentStats(ctx);
   const s = ctx.settings;
-  delete s.jwt_secret; delete s.vapid; delete s.seeded;
+  delete s.jwt_secret; delete s.vapid; delete s.seeded; delete s.gdrive;
   const counts = {
     tx: {}, // per entity usage counts
   };
@@ -518,6 +518,12 @@ r.post('/duplicates/review', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+r.get('/people/:id/balance-before', wrap(async (req, res) => {
+  const ctx = await L.loadAll();
+  const { date = L.today(), time = null, exclude = null } = req.query;
+  res.json({ balance: L.personBalanceBefore(ctx, Number(req.params.id), date, time ? String(time).slice(0, 5) : null, exclude ? Number(exclude) : null) });
+}));
+
 // ---------- dashboard & reports ----------
 r.get('/dashboard', wrap(async (req, res) => {
   const ctx = await L.loadAll();
@@ -641,20 +647,54 @@ r.get('/audit', wrap(async (req, res) => {
   res.json(await q(`SELECT * FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ${limit}`, params));
 }));
 
+// ---------- Google Drive backup ----------
+const gdrive = require('./gdrive');
+r.get('/gdrive', wrap(async (req, res) => res.json({ ...gdrive.publicStatus(await gdrive.getCfg()), redirect_uri: gdrive.redirectUri(req) })));
+r.put('/gdrive', wrap(async (req, res) => {
+  const cfg = await gdrive.getCfg();
+  const b = req.body || {};
+  if (typeof b.client_id === 'string' && b.client_id.trim() !== (cfg.client_id || '')) { cfg.client_id = b.client_id.trim(); cfg.refresh_token = null; cfg.email = null; }
+  if (typeof b.client_secret === 'string' && b.client_secret.trim()) cfg.client_secret = b.client_secret.trim();
+  if (b.enabled !== undefined) cfg.enabled = !!b.enabled;
+  if (b.hour !== undefined) cfg.hour = Math.min(23, Math.max(0, Number(b.hour) || 0));
+  if (b.keep !== undefined) cfg.keep = Math.min(365, Math.max(1, Number(b.keep) || 30));
+  await gdrive.saveCfg(cfg);
+  await audit('settings', null, 'update', null, null, 'google drive backup');
+  res.json({ ...gdrive.publicStatus(cfg), redirect_uri: gdrive.redirectUri(req) });
+}));
+r.get('/gdrive/connect', wrap(async (req, res) => res.redirect(await gdrive.authUrl(req))));
+r.get('/gdrive/callback', wrap(async (req, res) => {
+  if (req.query.error) return res.redirect('/settings/backup?gdrive=' + encodeURIComponent(String(req.query.error)));
+  try { await gdrive.handleCallback(String(req.query.code || ''), String(req.query.state || '')); res.redirect('/settings/backup?gdrive=ok'); } catch (e) { res.redirect('/settings/backup?gdrive=' + encodeURIComponent(e.message)); }
+}));
+r.post('/gdrive/run', wrap(async (req, res) => res.json(await gdrive.runBackup(buildBackup))));
+r.post('/gdrive/disconnect', wrap(async (req, res) => {
+  const cfg = await gdrive.getCfg();
+  Object.assign(cfg, { refresh_token: null, email: null, enabled: false, folder_id: null });
+  await gdrive.saveCfg(cfg);
+  res.json(gdrive.publicStatus(cfg));
+}));
+
 // ---------- backup ----------
 const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'goals', 'duplicate_reviews'];
-r.get('/backup', wrap(async (req, res) => {
+const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive'];
+async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };
   for (const t of BACKUP_TABLES) {
     let rows = await q(`SELECT * FROM ${t}`);
-    if (t === 'settings') rows = rows.filter((x) => !['jwt_secret', 'vapid'].includes(x.k));
+    if (t === 'settings') rows = rows.filter((x) => !SECRET_KEYS.includes(x.k));
     data.tables[t] = rows;
   }
-  if (req.query.attachments === '1') {
+  if (attachments) {
     const atts = await q('SELECT * FROM attachments');
     data.tables.attachments = atts.map((a) => ({ ...a, data: a.data ? Buffer.from(a.data).toString('base64') : null }));
   }
   await q("INSERT INTO settings (k,v) VALUES ('last_backup',?) ON DUPLICATE KEY UPDATE v=VALUES(v)", [JSON.stringify(new Date().toISOString())]);
+  return data;
+}
+r.buildBackup = buildBackup;
+r.get('/backup', wrap(async (req, res) => {
+  const data = await buildBackup({ attachments: req.query.attachments === '1' });
   res.setHeader('Content-Disposition', `attachment; filename="wolnys-wallet-backup-${L.today()}.json"`);
   res.json(data);
 }));
@@ -665,10 +705,10 @@ r.post('/restore', express.json({ limit: '200mb' }), wrap(async (req, res) => {
     const tables = [...BACKUP_TABLES, ...(data.tables.attachments ? ['attachments'] : [])];
     for (const t of tables) {
       if (!data.tables[t]) continue;
-      if (t === 'settings') await cq("DELETE FROM settings WHERE k NOT IN ('jwt_secret','vapid')");
+      if (t === 'settings') await cq("DELETE FROM settings WHERE k NOT IN ('jwt_secret','vapid','gdrive')");
       else await cq(`DELETE FROM ${t}`);
       for (const row of data.tables[t]) {
-        if (t === 'settings' && ['jwt_secret', 'vapid'].includes(row.k)) continue;
+        if (t === 'settings' && ['jwt_secret', 'vapid', 'gdrive'].includes(row.k)) continue;
         const rowData = { ...row };
         if (t === 'attachments' && rowData.data) rowData.data = Buffer.from(rowData.data, 'base64');
         const keys = Object.keys(rowData);

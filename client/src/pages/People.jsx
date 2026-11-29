@@ -93,13 +93,14 @@ export function PersonDetail() {
         <div className="card stat"><span className="label">{t('balance')}</span><span className="value" style={{ fontSize: '1.4rem' }}><BalanceLabel v={p.balance} /></span></div>
         <div className="card">
           <div className="row wrap">
-            {['lend', 'repay_in', 'borrow', 'repay_out'].map((ty) => <button key={ty} className="btn sm" onClick={() => openTx({ type: ty, person_id: p.id })}>+ {t('t_' + ty)}</button>)}
+            <button className="btn" onClick={() => openTx({ type: 'lend', person_id: p.id })}>↑ {t('d_out')}</button>
+            <button className="btn" onClick={() => openTx({ type: 'borrow', person_id: p.id })}>↓ {t('d_in')}</button>
           </div>
         </div>
       </div>
       {p.notes && <div className="card small">{p.notes}</div>}
       <EntityReport filter={{ person_id: p.id }} kind="debt" />
-      <TxList preset={{ person_id: p.id }} lock={{ person_id: true }} title={t('transactions')} exportName={`person-${p.name}`} />
+      <TxList preset={{ person_id: p.id }} lock={{ person_id: true }} title={t('transactions')} exportName={`person-${p.name}`} invoicePerson={p.id} />
       {edit && <EntityForm entity="people" item={p} onClose={() => setEdit(false)} />}
     </div>
   );

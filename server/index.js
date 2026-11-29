@@ -63,6 +63,7 @@ app.listen(port, () => console.log(`Wolny's Wallet on :${port}`));
     await migrate();
     ready = true; bootError = null;
     startScheduler();
+    require('./gdrive').startGdriveScheduler(require('./api').buildBackup);
     console.log('DB ready');
   } catch (e) {
     console.error('DB boot failed', e.message);

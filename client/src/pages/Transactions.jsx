@@ -22,7 +22,6 @@ export default function Transactions() {
       <div className="page-head">
         <div>
           <h1>{title || t('transactions')}</h1>
-          {title && <div className="sub clickable" onClick={() => nav(-1)}>{t('back')}</div>}
         </div>
         <button className="btn primary" onClick={() => openTx()}>+ {t('add_tx')}</button>
       </div>

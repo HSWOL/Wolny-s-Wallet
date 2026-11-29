@@ -64,6 +64,7 @@ function Sidebar({ open, onNav }) {
 function Topbar({ onMenu }) {
   const { data, saveSettings, lang } = useApp();
   const nav = useNavigate();
+  const loc = useLocation();
   const [q, setQ] = useState('');
   const theme = data.settings.theme || 'system';
   const nextTheme = { system: 'light', light: 'dark', dark: 'system' }[theme];
@@ -75,6 +76,7 @@ function Topbar({ onMenu }) {
   return (
     <header className="topbar">
       <button className="btn ghost icon show-m" onClick={onMenu} aria-label="menu">☰</button>
+      {loc.pathname !== '/' && <button className="btn ghost icon back-btn" title={t('back')} aria-label={t('back')} onClick={() => (window.history.state?.idx > 0 ? nav(-1) : nav('/'))}>{lang === 'ar' ? '→' : '←'}</button>}
       <form className="search" onSubmit={(e) => { e.preventDefault(); nav('/transactions?q=' + encodeURIComponent(q)); }}>
         <input className="input" placeholder={t('search_ph')} value={q} onChange={(e) => setQ(e.target.value)} />
       </form>

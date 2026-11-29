@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { useApp } from '../store';
 import { fileToDataUrl, fdatetime, money, todayStr, nowTimeStr } from '../util';
 import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox } from './ui';
+import InvoiceModal from './InvoiceModal';
 
 const MAIN = ['expense', 'income', 'transfer'];
 const DEBT = ['lend', 'borrow', 'repay_in', 'repay_out'];
@@ -17,7 +18,7 @@ const blank = () => ({
 });
 
 export default function TxForm() {
-  const { data, maps, txModal, closeTx, changed, toast, toastError } = useApp();
+  const { data, maps, version, txModal, closeTx, changed, toast, toastError } = useApp();
   const editing = txModal?.id;
   const [f, setF] = useState(null);
   const [orig, setOrig] = useState(null);
@@ -28,6 +29,7 @@ export default function TxForm() {
   const [lightbox, setLightbox] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [more, setMore] = useState(false);
+  const [invoice, setInvoice] = useState(false);
 
   useEffect(() => {
     if (!txModal) return;
@@ -47,6 +49,17 @@ export default function TxForm() {
       setUseSplit(false); setUseFunding(false); setMore(!!p.reference_no);
     }
   }, [txModal]); // eslint-disable-line
+
+  // balance with the selected person just before this transaction
+  const [before, setBefore] = useState(null);
+  const pid = f?.person_id, pdate = f?.date, ptime = f?.time;
+  useEffect(() => {
+    if (!pid) { setBefore(null); return; }
+    let alive = true;
+    api.get(`/people/${pid}/balance-before?` + new URLSearchParams({ date: pdate || '', time: ptime ? String(ptime).slice(0, 5) : '', exclude: editing || '' }))
+      .then((r) => alive && setBefore(r.balance)).catch(() => alive && setBefore(null));
+    return () => { alive = false; };
+  }, [pid, pdate, ptime, editing, version]); // eslint-disable-line
 
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const splitSum = useMemo(() => (f?.splits || []).reduce((a, s) => a + Number(s.amount || 0), 0), [f]);
@@ -103,10 +116,11 @@ export default function TxForm() {
   return (
     <Modal title={editing ? t('edit') : t('add_tx')} onClose={closeTx} footer={<>
       {editing && <button className="btn danger" onClick={remove} style={{ marginInlineEnd: 'auto' }}>🗑 {t('delete')}</button>}
+      {editing && orig?.person_id && <button className="btn" onClick={() => setInvoice(true)}>🧾 {t('invoice')}</button>}
       <button className="btn" onClick={closeTx}>{t('cancel')}</button>
       <button className="btn primary" disabled={busy} onClick={submit}>{t('save')}</button>
     </>}>
-      <Seg value={typeGroup} onChange={(g) => set({ type: g === 'debt' ? 'lend' : g === 'inv' ? 'invest_in' : g })} options={[
+      <Seg big value={typeGroup} onChange={(g) => set({ type: g === 'debt' ? 'lend' : g === 'inv' ? 'invest_in' : g })} options={[
         { value: 'expense', label: t('t_expense') }, { value: 'income', label: t('t_income') }, { value: 'transfer', label: t('ts_transfer') },
         { value: 'debt', label: t('r_debts') }, { value: 'inv', label: t('investment') },
       ]} />
@@ -116,14 +130,12 @@ export default function TxForm() {
       </>}
       {isInv && <Seg value={f.type} onChange={(type) => set({ type })} options={INV.map((x) => ({ value: x, label: t('t_' + x) }))} />}
 
-      <div className="grid g2">
-        <Field label={`${t('amount')} (${cur})`}><input type="number" inputMode="decimal" step="0.01" className="input" style={{ fontSize: '1.2rem', fontWeight: 600 }} value={f.amount} onChange={(e) => set({ amount: e.target.value })} autoFocus={!editing} /></Field>
-        <Field label={t('date_time')}>
-          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-            <input type="date" className="input grow" style={{ minWidth: 0 }} value={f.date} onChange={(e) => set({ date: e.target.value })} />
-            <input type="time" className="input" style={{ width: 'auto', minWidth: 0, flex: '0 0 auto' }} value={f.time || ''} onChange={(e) => set({ time: e.target.value })} />
-          </div>
-        </Field>
+      <div className="grid">
+        <Field label={`${t('amount')} (${cur})`}><input type="number" inputMode="decimal" step="0.01" className="input amt-input" value={f.amount} onChange={(e) => set({ amount: e.target.value })} autoFocus={!editing && !window.matchMedia('(pointer: coarse)').matches} /></Field>
+      </div>
+      <div className="grid g2 keep">
+        <Field label={t('date')}><input type="date" className="input" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+        <Field label={t('time')}><input type="time" className="input" value={f.time ? String(f.time).slice(0, 5) : ''} onChange={(e) => set({ time: e.target.value })} /></Field>
       </div>
 
       {f.type === 'income' && (
@@ -132,7 +144,7 @@ export default function TxForm() {
         </Field>
       )}
 
-      <div className="grid g2">
+      <div className="grid g2 keep">
         {needsWallet && <Field label={f.type === 'transfer' ? t('from') : t('wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} /></Field>}
         {needsWallet && SEND.includes(f.type) && data.payment_methods?.length > 0 && (
           <Field label={t('payment_method')}>
@@ -148,6 +160,19 @@ export default function TxForm() {
         )}
         {['expense', 'income'].includes(f.type) && <Field label={t('category')}><CategorySelect kind={f.type} value={f.category_id} onChange={(v) => set({ category_id: v })} /></Field>}
         {(isDebt || (f.type === 'income' && f.income_target === 'receivable')) && <Field label={t('person')}><EntitySelect items={data.people} value={f.person_id} onChange={(v) => set({ person_id: v })} /></Field>}
+        {f.person_id && before !== null && (isDebt || f.income_target === 'receivable') && (() => {
+          const amt = Number(f.amount || 0) * (Number(f.rate) || 1);
+          const feeToPerson = isDebt && Number(f.fee) > 0 && f.fee_mode !== 'wallet' ? Number(f.fee) : 0;
+          const delta = (['lend', 'repay_out'].includes(f.type) || f.type === 'income' ? amt : -amt) + feeToPerson;
+          const after = Math.round((before + delta) * 100) / 100;
+          const show = (v) => Math.abs(v) < 0.005 ? <span className="muted">{t('settled')}</span> : <span className={v > 0 ? 'pos' : 'neg'}><b className="num">{money(Math.abs(v))}</b> {v > 0 ? t('owes_you_short') : t('you_owe_short')}</span>;
+          return (
+            <div className="bal-box span-all">
+              <div><span className="muted small">{t('balance_before')}</span><div>{show(before)}</div></div>
+              {amt > 0 && <div><span className="muted small">{t('balance_after_this')}</span><div>{show(after)}</div></div>}
+            </div>
+          );
+        })()}
         {(isInv || f.type === 'income' || f.type === 'expense') && (
           <Field label={t('investment') + (isInv || f.income_target === 'capital' ? '' : ` (${t('none')}?)`)}>
             <EntitySelect items={data.investments.filter((i) => i.status !== 'closed' || i.id === f.investment_id)} value={f.investment_id} onChange={(v) => set({ investment_id: v })} emptyLabel={isInv ? t('pick') : t('none')} />
@@ -173,7 +198,7 @@ export default function TxForm() {
       <button type="button" className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => setMore(!more)}>{more ? '▾' : '▸'} {t('advanced')}</button>
       {more && (
         <div className="col" style={{ gap: 14 }}>
-          <div className="grid g2">
+          <div className="grid g2 keep">
             <Field label={t('reference_no')}><input className="input" value={f.reference_no} onChange={(e) => set({ reference_no: e.target.value })} /></Field>
             {canFee && <Field label={`${t('fee')} (${cur})`}><input type="number" className="input" value={f.fee} onChange={(e) => set({ fee: e.target.value })} /></Field>}
           </div>
@@ -253,6 +278,7 @@ export default function TxForm() {
         </div>
       )}
       <Lightbox src={lightbox} onClose={() => setLightbox(null)} />
+      {invoice && orig?.person_id && <InvoiceModal personId={orig.person_id} ids={[orig.id]} onClose={() => setInvoice(false)} />}
     </Modal>
   );
 }

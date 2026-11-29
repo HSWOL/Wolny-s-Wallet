@@ -236,6 +236,31 @@ const TABLES = [
   read_at DATETIME DEFAULT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS prayer_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  date DATE NOT NULL,
+  prayer VARCHAR(10) NOT NULL,
+  status VARCHAR(12) NOT NULL,
+  jamaah TINYINT(1) NOT NULL DEFAULT 0,
+  made_up_at DATETIME DEFAULT NULL,
+  notes VARCHAR(255) DEFAULT NULL,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_day_prayer (date, prayer),
+  INDEX (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS fasting_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  date DATE NOT NULL UNIQUE,
+  status VARCHAR(12) NOT NULL,
+  kind VARCHAR(12) NOT NULL DEFAULT 'sunnah',
+  reason VARCHAR(255) DEFAULT NULL,
+  made_up_at DATE DEFAULT NULL,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS prayer_sent (
+  k VARCHAR(120) PRIMARY KEY,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INT AUTO_INCREMENT PRIMARY KEY,
   endpoint VARCHAR(500) NOT NULL,
@@ -257,6 +282,7 @@ const DEFAULT_SETTINGS = {
     { code: 'GOLD21', rate: 4000 },
   ],
   codes: { commission_pct: 10, default_amount: 0, company_person_id: null, investment_id: null, income_category_id: null },
+  prayer: require('./prayer').DEFAULT,
   dashboard: { wallets: 'all', include_investments: false, include_receivables: false, include_payables: false },
   duplicates: { window_days: 3 },
   notifications: {

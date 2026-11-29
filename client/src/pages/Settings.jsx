@@ -226,7 +226,7 @@ function urlB64ToUint8Array(b64) {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
-function PushControl() {
+export function PushControl() {
   const { toast, toastError } = useApp();
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const [on, setOn] = useState(false);

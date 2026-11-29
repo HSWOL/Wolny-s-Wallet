@@ -20,12 +20,12 @@ async function getVapid() {
   return vapid;
 }
 
-async function sendPush(payload) {
+async function sendPush(payload, opts = {}) {
   await getVapid();
   const subs = await q('SELECT * FROM push_subscriptions');
   for (const s of subs) {
     try {
-      await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(payload));
+      await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(payload), opts);
     } catch (e) {
       if (e.statusCode === 404 || e.statusCode === 410) await q('DELETE FROM push_subscriptions WHERE id=?', [s.id]);
     }

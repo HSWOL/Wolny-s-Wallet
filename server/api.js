@@ -24,6 +24,8 @@ async function audit(entity, id, action, before, after, summary = null) {
 r.post('/auth/login', wrap(auth.login));
 r.post('/auth/logout', auth.logout);
 r.get('/health', wrap(async (req, res) => { const p = await require('./prices').getRaw().catch(() => ({})); res.json({ ok: true, prices: { status: p.status || null, updated_at: p.updated_at || null } }); }));
+const prayer = require('./prayer');
+prayer.publicRoutes(r);
 r.use(wrap(auth.requireAuth));
 const applock = require('./applock');
 applock.routes(r);
@@ -39,7 +41,7 @@ async function publicSettings() {
   return s;
 }
 r.put('/settings', wrap(async (req, res) => {
-  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options'];
+  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options', 'prayer'];
   for (const [k, v] of Object.entries(req.body || {})) {
     if (!allowed.includes(k)) continue;
     await q('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, JSON.stringify(v)]);
@@ -730,6 +732,9 @@ r.post('/push/test', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- prayer & fasting ----------
+prayer.routes(r);
+
 // ---------- trash ----------
 const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name', payment_methods: 'name', savings: 'name' };
 r.get('/trash', wrap(async (req, res) => {
@@ -851,7 +856,7 @@ r.post('/gdrive/disconnect', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'investment_installments', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews', 'prayer_log', 'fasting_log'];
 const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive', 'applock'];
 async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };

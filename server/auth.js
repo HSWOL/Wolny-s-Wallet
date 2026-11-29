@@ -78,4 +78,4 @@ async function changePassword(req, res) {
   res.json({ ok: true, username: newName });
 }
 
-module.exports = { login, logout, requireAuth, changePassword };
+module.exports = { login, logout, requireAuth, changePassword, getSecret };

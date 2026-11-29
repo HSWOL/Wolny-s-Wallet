@@ -26,6 +26,8 @@ import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 import Trash from './pages/Trash';
 import Audit from './pages/Audit';
+import Prayer from './pages/Prayer';
+import PrayerAlarm from './components/PrayerAlarm';
 
 const NAV = [
   { to: '/', ico: '🏠', key: 'dashboard', end: true },
@@ -40,6 +42,8 @@ const NAV = [
   { to: '/duplicates', ico: '👯', key: 'duplicates', badge: 'duplicates' },
   { to: '/reports', ico: '📊', key: 'reports' },
   { to: '/goals', ico: '🎯', key: 'goals' },
+  'sep',
+  { to: '/prayer', ico: '🕌', key: 'prayer' },
   'sep',
   { to: '/notifications', ico: '🔔', key: 'notifications', badge: 'notifications' },
   { to: '/settings', ico: '⚙️', key: 'settings' },
@@ -152,6 +156,7 @@ export default function App() {
             <Route path="/settings/:tab" element={<Settings />} />
             <Route path="/trash" element={<Trash />} />
             <Route path="/audit" element={<Audit />} />
+            <Route path="/prayer" element={<Prayer />} />
             <Route path="*" element={<Dashboard />} />
           </Routes>
         </main>
@@ -165,6 +170,7 @@ export default function App() {
         <button onClick={() => setMenu(true)}><span className="ico">☰</span>{t('more')}</button>
       </nav>
       {txModal && <TxForm />}
+      <PrayerAlarm />
     </div>
   );
 }

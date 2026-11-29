@@ -1,3 +1,4 @@
+import PR from './i18n.prayer.js';
 // key: [Arabic, English]
 const D = {
   app_name: ['محفظة ولني', "Wolny's Wallet"],
@@ -681,6 +682,8 @@ const D = {
   view: ['عرض', 'View'],
   change_rate: ['سعر الصرف', 'Exchange rate'],
 };
+
+Object.assign(D, PR);
 
 let lang = 'ar';
 export function setLang(l) { lang = l === 'en' ? 'en' : 'ar'; }

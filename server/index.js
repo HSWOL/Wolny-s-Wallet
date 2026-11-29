@@ -35,6 +35,7 @@ app.use('/api', (req, res, next) => {
   if (!ready) return res.status(503).json({ error: 'starting' });
   next();
 });
+app.get('/adhan/:n.mp3', (req, res, next) => require('./prayer').audio(req, res).catch(next));
 app.use('/api', require('./api'));
 app.use('/api', (err, req, res, next) => {
   console.error(err);
@@ -65,6 +66,7 @@ app.listen(port, () => console.log(`Wolny's Wallet on :${port}`));
     startScheduler();
     require('./gdrive').startGdriveScheduler(require('./api').buildBackup);
     require('./prices').startPriceScheduler();
+    require('./prayer').startPrayerScheduler();
     const runPay = () => require('./api').runPayouts().then((n) => n && console.log('payouts', n)).catch((e) => console.error('payouts', e.message));
     setTimeout(runPay, 30 * 1000); setInterval(runPay, 60 * 60 * 1000);
     console.log('DB ready');

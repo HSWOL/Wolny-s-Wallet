@@ -388,6 +388,7 @@ function GoogleDrive() {
     if (g) { if (g === 'ok') toast(t('gd_connected_ok')); else toast(t('gd_connect_failed') + ': ' + g, 'err'); window.history.replaceState(null, '', window.location.pathname); }
   }, []); // eslint-disable-line
   const put = async (body) => { try { setSt(await api.put('/gdrive', body)); toast(t('saved')); } catch (e) { toastError(e); } };
+  const runReport = async () => { setBusy(true); try { const r = await api.post('/gdrive/report'); toast(t('gd_done') + ' ' + r.file); load(); } catch (e) { toastError(e); load(); } finally { setBusy(false); } };
   const run = async () => { setBusy(true); try { const r = await api.post('/gdrive/run'); toast(t('gd_done') + ' ' + r.file); load(); } catch (e) { toastError(e); load(); } finally { setBusy(false); } };
   if (!st) return null;
   return (
@@ -405,6 +406,20 @@ function GoogleDrive() {
           <div className="row">
             <button className="btn primary" disabled={busy} onClick={run}>☁️ {busy ? t('loading') : t('gd_now')}</button>
             <button className="btn ghost danger" onClick={async () => { if (window.confirm(t('gd_disconnect') + '?')) { await api.post('/gdrive/disconnect'); load(); } }}>{t('gd_disconnect')}</button>
+          </div>
+          <div className="card flat col" style={{ gap: 10, padding: 12 }}>
+            <b>📄 {t('rep_title')}</b>
+            <div className="small muted">{t('rep_hint')}</div>
+            <label className="check"><input type="checkbox" checked={st.report_enabled} onChange={(e) => put({ report_enabled: e.target.checked })} />{t('rep_daily')}</label>
+            <div className="grid g2 keep">
+              <Field label={t('gd_hour')}><select className="input" value={st.report_hour} onChange={(e) => put({ report_hour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}</select></Field>
+              <Field label={t('gd_keep')}><select className="input" value={st.report_keep} onChange={(e) => put({ report_keep: Number(e.target.value) })}>{[7, 14, 30, 60, 90, 180, 365].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+            </div>
+            {st.report_last_run && <div className={`small ${st.report_last_status === 'ok' ? 'pos' : 'neg'}`}>{t('gd_last')}: {fdatetime(st.report_last_run)} · {st.report_last_status === 'ok' ? `✓ ${st.report_last_file}` : st.report_last_status}</div>}
+            <div className="row wrap">
+              <button className="btn" disabled={busy} onClick={runReport}>☁️ {t('rep_now')}</button>
+              <a className="btn ghost" href="/api/report/daily.pdf" target="_blank" rel="noreferrer">👁 {t('rep_preview')}</a>
+            </div>
           </div>
         </>
       ) : st.configured && !showSetup ? (

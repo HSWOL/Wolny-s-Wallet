@@ -112,6 +112,7 @@ function effects(t) {
     case 'income':
       if (t.income_target === 'capital') e.capital += amt * rate;
       if (t.income_target === 'receivable') e.person += amt * rate;
+      if (t.income_target === 'savings') e.savings += amt * rate;
       if (t.splits && t.splits.length) for (const s of t.splits) e.income.push({ category_id: s.category_id || t.category_id, amount: n(s.amount) * rate });
       else e.income.push({ category_id: t.category_id, amount: amt * rate });
       break;
@@ -245,8 +246,8 @@ function unitPrice(ctx, s) {
 }
 function savingsStats(ctx, { asOf = null } = {}) {
   const out = {};
-  for (const s of ctx.savings || []) out[s.id] = { quantity: 0, cost: 0, deposited: 0, withdrawn: 0, count: 0 };
-  const sorted = ctx.txs.filter((t) => t.savings_id && SAVE_TYPES.includes(t.type) && (!asOf || t.date <= asOf)).sort(chrono);
+  for (const s of ctx.savings || []) out[s.id] = { quantity: 0, cost: 0, deposited: 0, withdrawn: 0, returns: 0, count: 0 };
+  const sorted = ctx.txs.filter((t) => t.savings_id && (SAVE_TYPES.includes(t.type) || t.type === 'income') && (!asOf || t.date <= asOf)).sort(chrono);
   for (const t of sorted) {
     const st = out[t.savings_id];
     if (!st) continue;
@@ -254,6 +255,8 @@ function savingsStats(ctx, { asOf = null } = {}) {
     const sv = (ctx.savings || []).find((x) => x.id === t.savings_id);
     const qty = sv && ['cash', 'certificate'].includes(sv.kind) ? n(t.amount) : n(t.quantity);
     st.count++;
+    if (t.type === 'income' && t.income_target !== 'savings') { st.returns += money; continue; } // return paid out to a wallet
+    if (t.type === 'income') { st.quantity += sv && ['cash', 'certificate'].includes(sv.kind) ? money : n(t.quantity) || 0; st.returns += money; continue; } // return added to the vault: profit, not cost
     if (t.type === 'save_in') { st.quantity += qty; st.cost += money + n(t.fee) * (n(t.rate) || 1); st.deposited += money; }
     else {
       const share = st.quantity > 0 ? Math.min(1, qty / st.quantity) : 0;
@@ -266,6 +269,7 @@ function savingsStats(ctx, { asOf = null } = {}) {
     st.value = r2(st.quantity * st.unit_price);
     st.quantity = Math.round(st.quantity * 10000) / 10000;
     st.cost = r2(st.cost);
+    st.returns = r2(st.returns);
     st.avg_cost = st.quantity > 0 ? r2(st.cost / st.quantity) : 0;
     st.pl = r2(st.value - st.cost);
     st.pl_pct = st.cost > 0 ? r2((st.pl / st.cost) * 100) : null;

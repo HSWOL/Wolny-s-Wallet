@@ -65,6 +65,8 @@ app.listen(port, () => console.log(`Wolny's Wallet on :${port}`));
     startScheduler();
     require('./gdrive').startGdriveScheduler(require('./api').buildBackup);
     require('./prices').startPriceScheduler();
+    const runPay = () => require('./api').runPayouts().then((n) => n && console.log('payouts', n)).catch((e) => console.error('payouts', e.message));
+    setTimeout(runPay, 30 * 1000); setInterval(runPay, 60 * 60 * 1000);
     console.log('DB ready');
   } catch (e) {
     console.error('DB boot failed', e.message);

@@ -185,8 +185,11 @@ export default function TxForm() {
 
       {f.type === 'income' && (
         <Field label={t('income_target')}>
-          <Seg value={f.income_target} onChange={(v) => set({ income_target: v })} options={[{ value: 'wallet', label: t('target_wallet') }, { value: 'capital', label: t('target_capital') }, { value: 'receivable', label: t('target_receivable') }]} />
+          <Seg value={f.income_target} onChange={(v) => set({ income_target: v })} options={[{ value: 'wallet', label: t('target_wallet') }, { value: 'capital', label: t('target_capital') }, { value: 'receivable', label: t('target_receivable') }, ...((data.savings || []).length ? [{ value: 'savings', label: t('target_savings') }] : [])]} />
         </Field>
+      )}
+      {f.type === 'income' && (f.income_target === 'savings' || f.savings_id) && (data.savings || []).length > 0 && (
+        <Field label={t('saving_vault')}><EntitySelect items={data.savings.filter((x) => !x.archived || x.id === f.savings_id)} value={f.savings_id} onChange={(v) => set({ savings_id: v })} emptyLabel={t('pick')} /></Field>
       )}
 
       <div className="grid g2 keep">

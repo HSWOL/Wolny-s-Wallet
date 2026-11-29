@@ -94,14 +94,14 @@ const ENTITIES = {
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
-  savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'payout', 'start_date', 'payout_wallet_id', 'color', 'notes', 'archived'],
+  savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'payout', 'start_date', 'payout_wallet_id', 'payout_auto', 'payout_target', 'color', 'notes', 'archived'],
   goals: ['name', 'target', 'saved', 'wallet_id', 'savings_id', 'deadline', 'notes'],
   marketers: ['name', 'phone', 'active', 'notes'],
   payment_methods: ['name', 'active', 'sort'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
 };
-const NUMERIC = ['opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort'];
-const BOOL = ['archived', 'notify', 'active'];
+const NUMERIC = ['opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort', 'karat', 'rate_pct', 'payout_wallet_id', 'savings_id'];
+const BOOL = ['archived', 'notify', 'active', 'payout_auto'];
 
 function pick(entity, body) {
   const out = {};
@@ -143,6 +143,8 @@ for (const entity of Object.keys(ENTITIES)) {
       const ctx = await L.loadAll();
       if (L.categoryTree(ctx, req.params.id).has(Number(data.parent_id))) return bad(res, 'invalid_parent');
     }
+    // switching automatic returns on (or changing how often) starts counting from today, no back-fill
+    if (entity === 'savings' && (('payout_auto' in data && Number(data.payout_auto) && !before.payout_auto) || ('payout' in data && data.payout !== before.payout))) data.last_payout = null;
     const keys = Object.keys(data);
     if (keys.length) await q(`UPDATE ${entity} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`, [...keys.map((k) => data[k]), req.params.id]);
     const row = await one(`SELECT * FROM ${entity} WHERE id=?`, [req.params.id]);
@@ -224,7 +226,7 @@ async function validateTx(body, settings) {
   t.person_id = num(body.person_id);
   t.category_id = ['expense', 'income'].includes(t.type) ? num(body.category_id) : null;
   t.investment_id = L.SAVE_TYPES.includes(t.type) ? null : num(body.investment_id);
-  t.savings_id = L.SAVE_TYPES.includes(t.type) ? num(body.savings_id) : null;
+  t.savings_id = L.SAVE_TYPES.includes(t.type) || t.type === 'income' ? num(body.savings_id) : null;
   t.quantity = L.SAVE_TYPES.includes(t.type) && body.quantity !== '' && body.quantity !== null && body.quantity !== undefined ? Number(body.quantity) : null;
   if (L.SAVE_TYPES.includes(t.type) && !t.savings_id) return { error: 'savings_required' };
   t.income_target = t.type === 'income' ? (body.income_target || 'wallet') : null;
@@ -246,6 +248,7 @@ async function validateTx(body, settings) {
   if (['invest_in', 'invest_out'].includes(t.type) && !t.investment_id) return { error: 'investment_required' };
   if (t.type === 'income' && t.income_target === 'capital' && !t.investment_id) return { error: 'investment_required' };
   if (t.type === 'income' && t.income_target === 'receivable' && !t.person_id) return { error: 'person_required' };
+  if (t.type === 'income' && t.income_target === 'savings' && !t.savings_id) return { error: 'savings_required' };
   if (t.funding_wallet_id === t.wallet_id) t.funding_wallet_id = null;
 
   // currency follows the main wallet (or investment for capital income)
@@ -678,6 +681,9 @@ r.put('/gdrive', wrap(async (req, res) => {
   if (b.enabled !== undefined) cfg.enabled = !!b.enabled;
   if (b.hour !== undefined) cfg.hour = Math.min(23, Math.max(0, Number(b.hour) || 0));
   if (b.keep !== undefined) cfg.keep = Math.min(365, Math.max(1, Number(b.keep) || 30));
+  if (b.report_enabled !== undefined) cfg.report_enabled = !!b.report_enabled;
+  if (b.report_hour !== undefined) cfg.report_hour = Math.min(23, Math.max(0, Number(b.report_hour) || 0));
+  if (b.report_keep !== undefined) cfg.report_keep = Math.min(365, Math.max(1, Number(b.report_keep) || 30));
   await gdrive.saveCfg(cfg);
   await audit('settings', null, 'update', null, null, 'google drive backup');
   res.json({ ...gdrive.publicStatus(cfg), redirect_uri: gdrive.redirectUri(req) });
@@ -688,6 +694,14 @@ r.get('/gdrive/callback', wrap(async (req, res) => {
   try { await gdrive.handleCallback(String(req.query.code || ''), String(req.query.state || '')); res.redirect('/settings/backup?gdrive=ok'); } catch (e) { res.redirect('/settings/backup?gdrive=' + encodeURIComponent(e.message)); }
 }));
 r.post('/gdrive/run', wrap(async (req, res) => res.json(await gdrive.runBackup(buildBackup))));
+r.post('/gdrive/report', wrap(async (req, res) => res.json(await gdrive.runReport())));
+// the same daily report, downloaded straight away
+r.get('/report/daily.pdf', wrap(async (req, res) => {
+  const pdf = await require('./report').buildReportPdf(await L.loadAll());
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="wolnys-wallet-report-${L.today()}.pdf"`);
+  res.send(pdf);
+}));
 r.post('/gdrive/disconnect', wrap(async (req, res) => {
   const cfg = await gdrive.getCfg();
   Object.assign(cfg, { refresh_token: null, email: null, enabled: false, folder_id: null });
@@ -713,6 +727,61 @@ async function buildBackup({ attachments = false } = {}) {
   return data;
 }
 r.buildBackup = buildBackup;
+
+// ---------- automatic returns for savings vaults (certificates, money funds like Thndr) ----------
+const PAY_STEP = { daily: [1, 'd'], monthly: [1, 'm'], quarterly: [3, 'm'], semiannual: [6, 'm'], yearly: [12, 'm'] };
+const PAY_PER_YEAR = { daily: 365, monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 };
+function payDate(start, k, step) {
+  const [y, m, d] = String(start).slice(0, 10).split('-').map(Number);
+  if (step[1] === 'd') return new Date(Date.UTC(y, m - 1, d + k)).toISOString().slice(0, 10);
+  const mm = m - 1 + k * step[0];
+  const last = new Date(Date.UTC(y, mm + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, mm, Math.min(d, last))).toISOString().slice(0, 10);
+}
+async function runPayouts() {
+  const vaults = await q("SELECT * FROM savings WHERE deleted_at IS NULL AND archived=0 AND payout_auto=1 AND payout IS NOT NULL AND rate_pct > 0");
+  if (!vaults.length) return 0;
+  const today = L.today();
+  const settings = await L.getSettings();
+  const cats = await q("SELECT id, name, kind FROM categories WHERE deleted_at IS NULL AND kind <> 'expense'");
+  const cat = cats.find((c) => /عائد|interest|return/i.test(c.name));
+  const ctx = await L.loadAll();
+  let made = 0;
+  for (const sv of vaults) {
+    const step = PAY_STEP[sv.payout];
+    if (!step) continue;
+    const start = String(sv.start_date || sv.created_at).slice(0, 10);
+    // turning it on never back-fills old periods: returns start from the day it was switched on
+    if (!sv.last_payout) { await q('UPDATE savings SET last_payout=? WHERE id=?', [today < start ? start : today, sv.id]); continue; }
+    const last = String(sv.last_payout).slice(0, 10);
+    const end = sv.maturity_date && String(sv.maturity_date).slice(0, 10) < today ? String(sv.maturity_date).slice(0, 10) : today;
+    let k = 1, guard = 0, lastDone = last;
+    for (; guard < 5000; k++, guard++) {
+      const d = payDate(start, k, step);
+      if (d > end) break;
+      if (d <= last) continue;
+      const st = L.savingsStats(ctx, { asOf: d })[sv.id];
+      const base = Number(st?.value || 0);
+      const amount = Math.round(((base * Number(sv.rate_pct)) / 100 / PAY_PER_YEAR[sv.payout]) * 100) / 100;
+      lastDone = d;
+      if (!(amount > 0)) continue;
+      const toVault = sv.payout_target !== 'wallet' || !sv.payout_wallet_id;
+      const body = { type: 'income', date: d, time: '09:00', amount, income_target: toVault ? 'savings' : 'wallet', savings_id: sv.id, wallet_id: toVault ? null : sv.payout_wallet_id, category_id: cat?.id || null, notes: (settings.language === 'en' ? 'Return · ' : 'عائد · ') + sv.name, client_uid: `pay-${sv.id}-${d}` };
+      const exists = await one('SELECT id FROM transactions WHERE client_uid=?', [body.client_uid]);
+      if (exists) continue;
+      const v = await validateTx(body, settings);
+      if (v.error) { console.error('payout', sv.id, v.error); break; }
+      const id = await dbtx(async (cq) => { const nid = await saveTx(cq, null, v); await cq('UPDATE transactions SET client_uid=? WHERE id=?', [body.client_uid, nid]); return nid; });
+      ctx.txs.push({ ...v.t, id, splits: [], amount, rate: 1 }); // so the next period compounds on it
+      made++;
+    }
+    if (lastDone !== last) await q('UPDATE savings SET last_payout=? WHERE id=?', [lastDone, sv.id]);
+  }
+  if (made) await audit('savings', null, 'payout', null, null, `${made} returns`);
+  return made;
+}
+r.runPayouts = runPayouts;
+r.post('/savings/payouts/run', wrap(async (req, res) => res.json({ made: await runPayouts() })));
 r.get('/backup', wrap(async (req, res) => {
   const data = await buildBackup({ attachments: req.query.attachments === '1' });
   res.setHeader('Content-Disposition', `attachment; filename="wolnys-wallet-backup-${L.today()}.json"`);

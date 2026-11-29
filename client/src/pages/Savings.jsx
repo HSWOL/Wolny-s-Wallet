@@ -14,8 +14,9 @@ const qtyText = (s) => {
   if (s.kind === 'gold' || s.kind === 'silver') return `${Number(s.quantity || 0).toLocaleString(undefined, { maximumFractionDigits: 3 })} ${t('gram')}`;
   return null;
 };
-const kindText = (s) => `${t('sk_' + s.kind)}${s.kind === 'gold' ? ' ' + (s.karat || 21) : ''}${s.kind === 'certificate' && s.rate_pct ? ` · ${Number(s.rate_pct)}%` : ''}`;
+const kindText = (s) => `${t('sk_' + s.kind)}${s.kind === 'gold' ? ' ' + (s.karat || 21) : ''}${s.kind === 'certificate' && s.rate_pct ? ` · ${Number(s.rate_pct)}%` : ''}${s.kind === 'certificate' && s.payout ? ` · ${t('po_' + s.payout)}` : ''}`;
 function nextPayout(s) {
+  if (s.payout === 'daily') { const d = new Date(); d.setDate(d.getDate() + 1); const dt = d.toISOString().slice(0, 10); return s.maturity_date && dt > String(s.maturity_date).slice(0, 10) ? null : dt; }
   const step = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12 }[s.payout];
   if (!step || !s.start_date) return null;
   const st = String(s.start_date).slice(0, 10); const today = new Date().toISOString().slice(0, 10);
@@ -128,7 +129,7 @@ export function SavingDetail() {
   const [sp, setSp] = useSearchParams();
   const [edit, setEdit] = useState(false);
   const s = maps.savings?.[id];
-  const per = { monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 }[s?.payout];
+  const per = { daily: 365, monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 }[s?.payout];
   const payoutAmt = s && per && s.rate_pct ? Math.round(((Number(s.value || 0) * Number(s.rate_pct)) / 100 / per) * 100) / 100 : null;
   const recordPayout = () => {
     const cat = data.categories.find((c) => c.kind !== 'expense' && /عائد|interest|return/i.test(c.name));
@@ -149,7 +150,7 @@ export function SavingDetail() {
         <div className="row wrap">
           <button className="btn primary" onClick={() => openTx({ type: 'save_in', savings_id: s.id })}>🏦 {t('ts_save_in')}</button>
           <button className="btn" onClick={() => openTx({ type: 'save_out', savings_id: s.id })}>🏧 {t('ts_save_out')}</button>
-          {s.kind === 'certificate' && <button className="btn" onClick={recordPayout}>💰 {t('record_return')}</button>}
+          {s.kind === 'certificate' && !s.payout_auto && <button className="btn" onClick={recordPayout}>💰 {t('record_return')}</button>}
           <button className="btn" onClick={() => setEdit(true)}>✎</button>
           <button className="btn danger" onClick={del}>🗑</button>
         </div>
@@ -164,7 +165,8 @@ export function SavingDetail() {
         <div className="card stat"><span className="label">{t('deposited')}</span><span className="value num">{money(s.deposited || 0)}</span></div>
         <div className="card stat"><span className="label">{t('withdrawn')}</span><span className="value num">{money(s.withdrawn || 0)}</span></div>
         {yearly !== null && <div className="card stat"><span className="label">{t('certificate_interest')}</span><span className="value num pos">{money(yearly)}</span></div>}
-        {payoutAmt !== null && <div className="card stat"><span className="label">{t('po_' + s.payout)}</span><span className="value num pos">{money(payoutAmt)}</span>{nextPayout(s) && <span className="tiny muted">{t('next_payout')}: {fdate(nextPayout(s))}</span>}</div>}
+        {Number(s.returns) > 0 && <div className="card stat"><span className="label">{t('returns_total')}</span><span className="value num pos">{money(s.returns)}</span></div>}
+        {payoutAmt !== null && <div className="card stat"><span className="label">{t('po_' + s.payout)}{s.payout_auto ? ' · ⚡ ' + t('auto') : ''}</span><span className="value num pos">{money(payoutAmt)}</span>{nextPayout(s) && <span className="tiny muted">{t('next_payout')}: {fdate(nextPayout(s))}</span>}</div>}
       </div>
       {s.notes && <div className="card small">{s.notes}</div>}
       <TxList preset={{ savings_id: s.id }} lock={{ savings_id: true }} title={t('transactions')} exportName={`savings-${s.name}`} />

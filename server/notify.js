@@ -228,7 +228,7 @@ async function runChecks({ force = false } = {}) {
         if (left >= 0 && left <= Number(cfg.certificate_days ?? 7)) await add('savings', t.cert_mature(sv.name, md), `/savings/${sv.id}`, `cert-mature-${sv.id}-${md}`);
       }
       const due = certPayoutDue(sv, today);
-      if (due && Number(sv.rate_pct) > 0) {
+      if (due && Number(sv.rate_pct) > 0 && !sv.payout_auto) {
         const per = { monthly: 12, quarterly: 4, semiannual: 2, yearly: 1 }[sv.payout];
         const amt = (Number(ss[sv.id]?.value || 0) * Number(sv.rate_pct)) / 100 / per;
         if (amt > 0) await add('savings', t.cert_payout(sv.name, fmt(Math.round(amt * 100) / 100, base)), `/savings/${sv.id}?payout=1`, `cert-pay-${sv.id}-${due}`);

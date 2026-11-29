@@ -1,0 +1,29 @@
+export class ApiError extends Error {
+  constructor(status, data) { super(data?.error || 'error'); this.status = status; this.data = data; }
+}
+async function req(method, url, body) {
+  const opts = { method, headers: {}, credentials: 'same-origin' };
+  if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const res = await fetch('/api' + url, opts);
+  let data = null;
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('json')) data = await res.json(); else data = await res.text();
+  if (res.status === 401 && !url.startsWith('/auth/login')) window.dispatchEvent(new Event('ww-unauthorized'));
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data;
+}
+export const api = {
+  get: (u) => req('GET', u),
+  post: (u, b = {}) => req('POST', u, b),
+  put: (u, b = {}) => req('PUT', u, b),
+  del: (u) => req('DELETE', u),
+};
+export function qs(obj) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) continue;
+    p.set(k, Array.isArray(v) ? v.join(',') : v);
+  }
+  const s = p.toString();
+  return s ? '?' + s : '';
+}

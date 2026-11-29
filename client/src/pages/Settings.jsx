@@ -1,0 +1,246 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api } from '../api';
+import { t } from '../i18n';
+import { useApp } from '../store';
+import { Field, Seg, EntitySelect, CategorySelect, Empty } from '../components/ui';
+import EntityForm from '../components/EntityForm';
+
+const TABS = ['general', 'currencies', 'tags', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
+
+export default function Settings() {
+  const { tab = 'general' } = useParams();
+  const nav = useNavigate();
+  return (
+    <>
+      <div className="page-head"><h1>⚙️ {t('settings')}</h1></div>
+      <div className="tabs">{TABS.map((x) => <button key={x} className={tab === x ? 'on' : ''} onClick={() => nav('/settings/' + x)}>{t('s_' + x)}</button>)}</div>
+      {tab === 'general' && <General />}
+      {tab === 'currencies' && <Currencies />}
+      {tab === 'tags' && <Tags />}
+      {tab === 'codes' && <CodesSettings />}
+      {tab === 'dashboard' && <DashboardSettings />}
+      {tab === 'notifications' && <NotificationSettings />}
+      {tab === 'security' && <Security />}
+      {tab === 'backup' && <Backup />}
+    </>
+  );
+}
+
+function SaveBar({ onSave }) { return <div className="row end" style={{ marginTop: 16 }}><button className="btn primary" onClick={onSave}>{t('save')}</button></div>; }
+
+function General() {
+  const { data, saveSettings, toast } = useApp();
+  const s = data.settings;
+  const [dupDays, setDupDays] = useState(s.duplicates?.window_days ?? 3);
+  return (
+    <div className="card col" style={{ gap: 16, maxWidth: 640 }}>
+      <Field label={t('language')}><Seg value={s.language} onChange={(v) => saveSettings({ language: v })} options={[{ value: 'ar', label: 'العربية' }, { value: 'en', label: 'English' }]} /></Field>
+      <Field label={t('theme')}><Seg value={s.theme || 'system'} onChange={(v) => saveSettings({ theme: v })} options={['light', 'dark', 'system'].map((x) => ({ value: x, label: t('th_' + x) }))} /></Field>
+      <Field label={t('dup_window')}><div className="row"><input type="number" min="0" className="input" style={{ width: 100 }} value={dupDays} onChange={(e) => setDupDays(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ duplicates: { window_days: Number(dupDays) } }); toast(t('saved')); }}>{t('save')}</button></div></Field>
+      <InstallHint />
+    </div>
+  );
+}
+
+function InstallHint() {
+  const [evt, setEvt] = useState(null);
+  useEffect(() => { const h = (e) => { e.preventDefault(); setEvt(e); }; window.addEventListener('beforeinstallprompt', h); return () => window.removeEventListener('beforeinstallprompt', h); }, []);
+  if (!evt) return null;
+  return <button className="btn" onClick={() => evt.prompt()}>📲 {t('install_app')}</button>;
+}
+
+function Currencies() {
+  const { data, saveSettings, toast } = useApp();
+  const s = data.settings;
+  const [multi, setMulti] = useState(!!s.multi_currency);
+  const [base, setBase] = useState(s.base_currency);
+  const [list, setList] = useState(s.currencies || []);
+  const save = async () => { await saveSettings({ multi_currency: multi, base_currency: base, currencies: list.filter((c) => c.code) }); toast(t('saved')); };
+  return (
+    <div className="card col" style={{ gap: 14, maxWidth: 640 }}>
+      <label className="check"><input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} />{t('multi_currency')}</label>
+      <Field label={t('base_currency')}><select className="input" value={base} onChange={(e) => setBase(e.target.value)}>{list.map((c) => <option key={c.code}>{c.code}</option>)}</select></Field>
+      {multi && (
+        <>
+          <table className="tbl"><thead><tr><th>{t('currency')}</th><th>{t('rate')} ({base})</th><th></th></tr></thead>
+            <tbody>{list.map((c, i) => (
+              <tr key={i}>
+                <td><input className="input" style={{ direction: 'ltr' }} value={c.code} onChange={(e) => { const l = [...list]; l[i] = { ...c, code: e.target.value.toUpperCase() }; setList(l); }} /></td>
+                <td><input type="number" className="input" disabled={c.code === base} value={c.code === base ? 1 : c.rate} onChange={(e) => { const l = [...list]; l[i] = { ...c, rate: Number(e.target.value) }; setList(l); }} /></td>
+                <td>{c.code !== base && <button className="btn sm ghost" onClick={() => setList(list.filter((_, j) => j !== i))}>✕</button>}</td>
+              </tr>
+            ))}</tbody></table>
+          <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setList([...list, { code: '', rate: 1 }])}>+ {t('add_currency')}</button>
+        </>
+      )}
+      <SaveBar onSave={save} />
+    </div>
+  );
+}
+
+function Tags() {
+  const { data, changed, toast } = useApp();
+  const nav = useNavigate();
+  const [form, setForm] = useState(null);
+  const del = async (tg) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/tags/' + tg.id); toast(t('deleted')); changed(); };
+  return (
+    <div className="card" style={{ maxWidth: 640 }}>
+      <div className="row between" style={{ marginBottom: 10 }}><div className="small muted">{t('tags_hint')}</div><button className="btn primary" onClick={() => setForm({})}>+ {t('add')}</button></div>
+      {!data.tags.length ? <Empty /> : data.tags.map((tg) => (
+        <div key={tg.id} className="tx" onClick={() => nav('/tags/' + tg.id)}>
+          <span className="dot" style={{ background: tg.color || 'var(--accent)', width: 12, height: 12 }} />
+          <div className="grow"><div className="main-line">{tg.name}</div><div className="meta">{tg.tx_count} {t('transactions')}</div></div>
+          <button className="btn sm ghost" onClick={(e) => { e.stopPropagation(); setForm(tg); }}>✎</button>
+          <button className="btn sm ghost danger" onClick={(e) => { e.stopPropagation(); del(tg); }}>🗑</button>
+        </div>
+      ))}
+      {form && <EntityForm entity="tags" item={form.id ? form : null} onClose={() => setForm(null)} />}
+    </div>
+  );
+}
+
+function CodesSettings() {
+  const { data, saveSettings, toast } = useApp();
+  const [c, setC] = useState({ commission_pct: 10, default_amount: 0, ...(data.settings.codes || {}) });
+  const save = async () => { await saveSettings({ codes: { ...c, commission_pct: Number(c.commission_pct), default_amount: Number(c.default_amount) } }); toast(t('saved')); };
+  return (
+    <div className="card col" style={{ gap: 14, maxWidth: 640 }}>
+      <div className="small muted">{t('codes_hint')}</div>
+      <div className="grid g2">
+        <Field label={t('commission_pct')}><input type="number" className="input" value={c.commission_pct} onChange={(e) => setC({ ...c, commission_pct: e.target.value })} /></Field>
+        <Field label={t('default_code_amount')}><input type="number" className="input" value={c.default_amount} onChange={(e) => setC({ ...c, default_amount: e.target.value })} /></Field>
+        <Field label={t('codes_company')}><EntitySelect items={data.people} value={c.company_person_id} onChange={(v) => setC({ ...c, company_person_id: v })} /></Field>
+        <Field label={t('codes_investment')}><EntitySelect items={data.investments} value={c.investment_id} onChange={(v) => setC({ ...c, investment_id: v })} emptyLabel={t('none')} /></Field>
+        <Field label={t('codes_income_cat')}><CategorySelect kind="income" value={c.income_category_id} onChange={(v) => setC({ ...c, income_category_id: v })} /></Field>
+      </div>
+      <SaveBar onSave={save} />
+    </div>
+  );
+}
+
+function DashboardSettings() {
+  const { data, saveSettings, toast } = useApp();
+  const d = data.settings.dashboard || {};
+  const [cfg, setCfg] = useState({ include_investments: false, include_receivables: false, include_payables: false, ...d, wallets: d.wallets === 'all' || !d.wallets ? [] : d.wallets });
+  const save = async () => { await saveSettings({ dashboard: { ...cfg, wallets: cfg.wallets.length ? cfg.wallets : 'all' } }); toast(t('saved')); };
+  const toggleW = (id) => setCfg({ ...cfg, wallets: cfg.wallets.includes(id) ? cfg.wallets.filter((x) => x !== id) : [...cfg.wallets, id] });
+  return (
+    <div className="card col" style={{ gap: 14, maxWidth: 640 }}>
+      <div className="small muted">{t('dashboard_hint')}</div>
+      <Field label={t('include_wallets')}>
+        <div className="chips">{data.wallets.map((w) => <span key={w.id} className={`chip btnlike ${cfg.wallets.includes(w.id) ? 'on' : ''}`} onClick={() => toggleW(w.id)}><span className="dot" style={{ background: w.color || 'var(--accent)' }} />{w.name}</span>)}</div>
+        <span className="tiny muted">{t('all_wallets_hint')}</span>
+      </Field>
+      <label className="check"><input type="checkbox" checked={!!cfg.include_investments} onChange={(e) => setCfg({ ...cfg, include_investments: e.target.checked })} />{t('include_investments')}</label>
+      <label className="check"><input type="checkbox" checked={!!cfg.include_receivables} onChange={(e) => setCfg({ ...cfg, include_receivables: e.target.checked })} />{t('include_receivables')}</label>
+      <label className="check"><input type="checkbox" checked={!!cfg.include_payables} onChange={(e) => setCfg({ ...cfg, include_payables: e.target.checked })} />{t('include_payables')}</label>
+      <SaveBar onSave={save} />
+    </div>
+  );
+}
+
+function urlB64ToUint8Array(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+
+function PushControl() {
+  const { toast, toastError } = useApp();
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const [on, setOn] = useState(false);
+  useEffect(() => { if (supported) navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => setOn(!!s)).catch(() => {}); }, [supported]);
+  if (!supported) return <div className="notice warn small">{t('push_unsupported')}</div>;
+  const enable = async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return;
+      const { key } = await api.get('/push/key');
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(key) });
+      await api.post('/push/subscribe', sub.toJSON());
+      setOn(true); toast(t('push_on'));
+    } catch (e) { toastError(e); }
+  };
+  return (
+    <div className="row wrap">
+      {on ? <span className="pos small">{t('push_on')}</span> : <button className="btn primary" onClick={enable}>🔔 {t('enable_push')}</button>}
+      {on && <button className="btn" onClick={() => api.post('/push/test')}>{t('test_push')}</button>}
+    </div>
+  );
+}
+
+function NotificationSettings() {
+  const { data, saveSettings, toast } = useApp();
+  const [n, setN] = useState({ ...(data.settings.notifications || {}) });
+  const tog = (k, label, extra) => (
+    <div className="row between wrap" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+      <label className="check"><input type="checkbox" checked={n[k] !== false} onChange={(e) => setN({ ...n, [k]: e.target.checked })} />{t(label)}</label>
+      {extra}
+    </div>
+  );
+  const numIn = (k, label, w = 80) => <span className="row small"><span className="muted">{t(label)}</span><input type="number" className="input" style={{ width: w }} value={n[k] ?? ''} onChange={(e) => setN({ ...n, [k]: Number(e.target.value) })} /></span>;
+  const save = async () => { await saveSettings({ notifications: n }); toast(t('saved')); };
+  return (
+    <div className="card col" style={{ gap: 6, maxWidth: 720 }}>
+      <PushControl />
+      <div className="section-title">{t('s_notifications')}</div>
+      {tog('push_enabled', 'push_enabled')}
+      <div className="row wrap" style={{ gap: 18, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+        {numIn('repeat_hours', 'repeat_hours')}
+        <span className="row small"><span className="muted">{t('quiet_hours')}</span>
+          <input type="number" min="0" max="23" className="input" style={{ width: 64 }} value={n.quiet_start ?? 23} onChange={(e) => setN({ ...n, quiet_start: Number(e.target.value) })} /> →
+          <input type="number" min="0" max="23" className="input" style={{ width: 64 }} value={n.quiet_end ?? 8} onChange={(e) => setN({ ...n, quiet_end: Number(e.target.value) })} /></span>
+      </div>
+      {tog('recurring_due', 'n_recurring_due')}
+      {tog('recurring_overdue', 'n_recurring_overdue')}
+      {tog('debt_due', 'n_debt_due', numIn('debt_due_days_before', 'n_debt_days'))}
+      {tog('low_balance', 'n_low_balance')}
+      {tog('budget_exceeded', 'n_budget', numIn('budget_warn_pct', 'n_budget_pct'))}
+      {tog('duplicates', 'n_duplicates')}
+      {tog('pending_codes', 'n_codes', numIn('pending_codes_days', 'n_codes_days'))}
+      {tog('weekly_summary', 'n_weekly')}
+      {tog('monthly_summary', 'n_monthly')}
+      {tog('backup_reminder', 'n_backup', numIn('backup_every_days', 'n_backup_days'))}
+      {tog('goal_deadline', 'n_goal')}
+      <div className="small muted" style={{ marginTop: 8 }}>{t('per_item_hint')}</div>
+      <SaveBar onSave={save} />
+    </div>
+  );
+}
+
+function Security() {
+  const { data, toast, toastError, refresh } = useApp();
+  const [f, setF] = useState({ username: data.user.username, current: '', password: '' });
+  const save = async () => {
+    try { await api.post('/auth/password', f); toast(t('saved')); setF({ ...f, current: '', password: '' }); refresh(); } catch (e) { toastError(e); }
+  };
+  return (
+    <div className="card col" style={{ gap: 14, maxWidth: 480 }}>
+      <h3>{t('change_password')}</h3>
+      <Field label={t('username')}><input className="input" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
+      <Field label={t('new_password')}><input type="password" className="input" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+      <Field label={t('current_password')}><input type="password" className="input" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
+      <SaveBar onSave={save} />
+    </div>
+  );
+}
+
+function Backup() {
+  const { toast, toastError, changed } = useApp();
+  const [withImages, setWithImages] = useState(false);
+  const restore = async (file) => {
+    if (!file || !window.confirm(t('restore_warn'))) return;
+    try { const data = JSON.parse(await file.text()); await api.post('/restore', data); toast(t('restored')); changed(); } catch (e) { toastError(e); }
+  };
+  return (
+    <div className="card col" style={{ gap: 14, maxWidth: 560 }}>
+      <label className="check"><input type="checkbox" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} />{t('backup_with_images')}</label>
+      <a className="btn primary" style={{ alignSelf: 'flex-start' }} href={`/api/backup${withImages ? '?attachments=1' : ''}`} download>💾 {t('backup_download')}</a>
+      <div className="nav-sep" />
+      <label className="btn" style={{ alignSelf: 'flex-start' }}>📂 {t('restore')}<input type="file" accept="application/json,.json" hidden onChange={(e) => restore(e.target.files[0])} /></label>
+      <div className="notice warn small">{t('restore_warn')}</div>
+    </div>
+  );
+}

@@ -1,0 +1,93 @@
+import React, { useState } from 'react';
+import { api } from '../api';
+import { t } from '../i18n';
+import { useApp } from '../store';
+import { todayStr } from '../util';
+import { Modal, Field, CategorySelect, EntitySelect, WalletSelect } from './ui';
+
+export const WALLET_TYPES = ['cash', 'bank', 'card', 'ewallet', 'savings', 'other'];
+export const INV_TYPES = ['business', 'stocks', 'gold', 'real_estate', 'certificate', 'partnership', 'crypto', 'other'];
+const TX_TYPES = ['expense', 'income', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'transfer'];
+
+const DEFAULTS = {
+  wallets: { name: '', type: 'cash', currency: '', opening_balance: 0, color: '#0f766e', low_balance: '', archived: false, notes: '' },
+  people: { name: '', kind: 'person', phone: '', email: '', notes: '' },
+  categories: { name: '', kind: 'expense', parent_id: null, color: '', monthly_budget: '', notes: '' },
+  tags: { name: '', color: '#2563eb' },
+  investments: { name: '', type: 'business', currency: '', start_date: '', status: 'active', notes: '' },
+  goals: { name: '', target: '', saved: 0, wallet_id: null, deadline: '', notes: '' },
+  recurring: { name: '', type: 'expense', amount: '', wallet_id: null, category_id: null, person_id: null, investment_id: null, frequency: 'monthly', every_n: 1, next_due: todayStr(), remind_days_before: 2, notify: true, active: true, notes: '' },
+};
+
+export default function EntityForm({ entity, item, preset = {}, onClose, onSaved }) {
+  const { data, changed, toast, toastError } = useApp();
+  const [f, setF] = useState(() => ({ ...DEFAULTS[entity], currency: data.settings.base_currency, ...preset, ...(item || {}) }));
+  const [busy, setBusy] = useState(false);
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const currencies = data.settings.multi_currency ? (data.settings.currencies || []).map((c) => c.code) : [data.settings.base_currency];
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const row = item ? await api.put(`/${entity}/${item.id}`, f) : await api.post(`/${entity}`, f);
+      toast(t('saved'));
+      await changed();
+      onSaved && onSaved(row);
+      onClose();
+    } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+
+  const text = (k, label, type = 'text') => <Field label={label}><input type={type} className="input" value={f[k] ?? ''} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
+  const color = (k = 'color') => <Field label={t('color')}><input type="color" className="input" style={{ height: 40, padding: 4 }} value={f[k] || '#0f766e'} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
+  const notes = <Field label={t('notes')}><textarea className="input" value={f.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} /></Field>;
+  const curSel = <Field label={t('currency')}><select className="input" value={f.currency} onChange={(e) => set({ currency: e.target.value })}>{currencies.map((c) => <option key={c}>{c}</option>)}</select></Field>;
+
+  let body;
+  if (entity === 'wallets') body = (<>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{WALLET_TYPES.map((x) => <option key={x} value={x}>{t('w_' + x)}</option>)}</select></Field>
+      {text('opening_balance', t('opening_balance'), 'number')}{curSel}{text('low_balance', t('low_balance'), 'number')}{color()}</div>
+    {item && <label className="check"><input type="checkbox" checked={!!f.archived} onChange={(e) => set({ archived: e.target.checked })} />{t('archived')}</label>}
+    {notes}</>);
+  if (entity === 'people') body = (<>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}><option value="person">{t('k_person')}</option><option value="company">{t('k_company')}</option></select></Field>
+      {text('phone', t('phone'), 'tel')}{text('email', t('email'), 'email')}</div>{notes}</>);
+  if (entity === 'categories') body = (<>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}><option value="expense">{t('kind_expense')}</option><option value="income">{t('kind_income')}</option><option value="both">{t('kind_both')}</option></select></Field>
+      <Field label={t('parent')}><EntitySelect items={data.categories.filter((c) => !c.parent_id && c.id !== item?.id)} value={f.parent_id} onChange={(v) => set({ parent_id: v })} emptyLabel={t('none')} /></Field>
+      {text('monthly_budget', t('monthly_budget'), 'number')}{color()}</div>{notes}</>);
+  if (entity === 'tags') body = <div className="grid g2">{text('name', t('name'))}{color()}</div>;
+  if (entity === 'investments') body = (<>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{INV_TYPES.map((x) => <option key={x} value={x}>{t('i_' + x)}</option>)}</select></Field>
+      {curSel}{text('start_date', t('start_date'), 'date')}
+      <Field label={t('status')}><select className="input" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="active">{t('active')}</option><option value="closed">{t('closed')}</option></select></Field></div>{notes}</>);
+  if (entity === 'goals') body = (<>
+    <div className="grid g2">{text('name', t('name'))}{text('target', t('target'), 'number')}
+      <Field label={t('linked_wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} emptyLabel={t('none')} /></Field>
+      {!f.wallet_id && text('saved', t('saved_amount'), 'number')}{text('deadline', t('deadline'), 'date')}</div>{notes}</>);
+  if (entity === 'recurring') body = (<>
+    <div className="notice small">{t('recurring_hint')}</div>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{TX_TYPES.map((x) => <option key={x} value={x}>{t('t_' + x)}</option>)}</select></Field>
+      {text('amount', t('amount'), 'number')}
+      <Field label={t('wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} /></Field>
+      {['expense', 'income'].includes(f.type) && <Field label={t('category')}><CategorySelect kind={f.type} value={f.category_id} onChange={(v) => set({ category_id: v })} /></Field>}
+      {['lend', 'borrow', 'repay_in', 'repay_out'].includes(f.type) && <Field label={t('person')}><EntitySelect items={data.people} value={f.person_id} onChange={(v) => set({ person_id: v })} /></Field>}
+      {['invest_in', 'income', 'expense'].includes(f.type) && <Field label={t('investment')}><EntitySelect items={data.investments} value={f.investment_id} onChange={(v) => set({ investment_id: v })} emptyLabel={t('none')} /></Field>}
+      <Field label={t('frequency')}><div className="row"><span className="small muted">{t('every_n')}</span><input type="number" min="1" className="input" style={{ width: 70 }} value={f.every_n} onChange={(e) => set({ every_n: e.target.value })} />
+        <select className="input" value={f.frequency} onChange={(e) => set({ frequency: e.target.value })}>{['daily', 'weekly', 'monthly', 'yearly'].map((x) => <option key={x} value={x}>{t('fr_' + x)}</option>)}</select></div></Field>
+      {text('next_due', t('next_due'), 'date')}{text('remind_days_before', t('remind_days_before'), 'number')}</div>
+    <div className="row wrap" style={{ gap: 18 }}>
+      <label className="check"><input type="checkbox" checked={!!f.notify} onChange={(e) => set({ notify: e.target.checked })} />🔔 {t('notify_item')}</label>
+      <label className="check"><input type="checkbox" checked={!!f.active} onChange={(e) => set({ active: e.target.checked })} />{t('active')}</label>
+    </div>{notes}</>);
+
+  return (
+    <Modal title={(item ? t('edit') : t('add')) + ' · ' + t('e_' + entity)} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('cancel')}</button><button className="btn primary" disabled={busy} onClick={save}>{t('save')}</button></>}>
+      {body}
+    </Modal>
+  );
+}

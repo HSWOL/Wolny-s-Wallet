@@ -1,0 +1,298 @@
+const { q, one } = require('./db');
+const bcrypt = require('bcryptjs');
+
+const TABLES = [
+`CREATE TABLE IF NOT EXISTS users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(100) NOT NULL UNIQUE,
+  password_hash VARCHAR(200) NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS settings (
+  k VARCHAR(100) PRIMARY KEY,
+  v LONGTEXT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS wallets (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  type VARCHAR(30) NOT NULL DEFAULT 'cash',
+  currency VARCHAR(10) NOT NULL DEFAULT 'EGP',
+  opening_balance DECIMAL(16,2) NOT NULL DEFAULT 0,
+  color VARCHAR(20) DEFAULT NULL,
+  low_balance DECIMAL(16,2) DEFAULT NULL,
+  archived TINYINT(1) NOT NULL DEFAULT 0,
+  notes TEXT,
+  sort INT DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS categories (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'expense',
+  parent_id INT DEFAULT NULL,
+  color VARCHAR(20) DEFAULT NULL,
+  monthly_budget DECIMAL(16,2) DEFAULT NULL,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS tags (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  color VARCHAR(20) DEFAULT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS people (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'person',
+  phone VARCHAR(50) DEFAULT NULL,
+  email VARCHAR(150) DEFAULT NULL,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS investments (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  type VARCHAR(30) NOT NULL DEFAULT 'business',
+  currency VARCHAR(10) NOT NULL DEFAULT 'EGP',
+  start_date DATE DEFAULT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS investment_valuations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  investment_id INT NOT NULL,
+  date DATE NOT NULL,
+  value DECIMAL(16,2) NOT NULL,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX (investment_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS transactions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  type VARCHAR(30) NOT NULL,
+  date DATE NOT NULL,
+  amount DECIMAL(16,2) NOT NULL,
+  currency VARCHAR(10) NOT NULL DEFAULT 'EGP',
+  rate DECIMAL(18,8) NOT NULL DEFAULT 1,
+  wallet_id INT DEFAULT NULL,
+  to_wallet_id INT DEFAULT NULL,
+  to_amount DECIMAL(16,2) DEFAULT NULL,
+  funding_wallet_id INT DEFAULT NULL,
+  funding_fee DECIMAL(16,2) NOT NULL DEFAULT 0,
+  person_id INT DEFAULT NULL,
+  category_id INT DEFAULT NULL,
+  investment_id INT DEFAULT NULL,
+  income_target VARCHAR(20) DEFAULT NULL,
+  fee DECIMAL(16,2) NOT NULL DEFAULT 0,
+  fee_mode VARCHAR(20) DEFAULT NULL,
+  reference_no VARCHAR(150) DEFAULT NULL,
+  notes TEXT,
+  due_date DATE DEFAULT NULL,
+  recurring_id INT DEFAULT NULL,
+  code_id INT DEFAULT NULL,
+  is_split TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL,
+  INDEX (date), INDEX (wallet_id), INDEX (person_id), INDEX (category_id), INDEX (investment_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS transaction_splits (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  transaction_id INT NOT NULL,
+  label VARCHAR(200) DEFAULT NULL,
+  category_id INT DEFAULT NULL,
+  wallet_id INT DEFAULT NULL,
+  amount DECIMAL(16,2) NOT NULL,
+  INDEX (transaction_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS transaction_tags (
+  transaction_id INT NOT NULL,
+  tag_id INT NOT NULL,
+  PRIMARY KEY (transaction_id, tag_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS attachments (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  transaction_id INT DEFAULT NULL,
+  name VARCHAR(255) DEFAULT NULL,
+  mime VARCHAR(100) DEFAULT NULL,
+  size INT DEFAULT 0,
+  data LONGBLOB,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX (transaction_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS recurring (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  type VARCHAR(30) NOT NULL DEFAULT 'expense',
+  amount DECIMAL(16,2) NOT NULL DEFAULT 0,
+  wallet_id INT DEFAULT NULL,
+  category_id INT DEFAULT NULL,
+  person_id INT DEFAULT NULL,
+  investment_id INT DEFAULT NULL,
+  frequency VARCHAR(20) NOT NULL DEFAULT 'monthly',
+  every_n INT NOT NULL DEFAULT 1,
+  next_due DATE NOT NULL,
+  remind_days_before INT NOT NULL DEFAULT 2,
+  notify TINYINT(1) NOT NULL DEFAULT 1,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS codes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(150) NOT NULL,
+  amount DECIMAL(16,2) NOT NULL,
+  commission_pct DECIMAL(8,3) DEFAULT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  notes TEXT,
+  paid_at DATE DEFAULT NULL,
+  transaction_id INT DEFAULT NULL,
+  commission_tx_id INT DEFAULT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS goals (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  target DECIMAL(16,2) NOT NULL,
+  saved DECIMAL(16,2) NOT NULL DEFAULT 0,
+  wallet_id INT DEFAULT NULL,
+  deadline DATE DEFAULT NULL,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS duplicate_reviews (
+  pair_key VARCHAR(50) PRIMARY KEY,
+  decision VARCHAR(20) NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS audit_log (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  entity VARCHAR(40) NOT NULL,
+  entity_id INT DEFAULT NULL,
+  action VARCHAR(20) NOT NULL,
+  summary VARCHAR(255) DEFAULT NULL,
+  before_json LONGTEXT,
+  after_json LONGTEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX (entity, entity_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS notifications (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  type VARCHAR(40) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  body TEXT,
+  link VARCHAR(255) DEFAULT NULL,
+  dedupe_key VARCHAR(190) DEFAULT NULL UNIQUE,
+  read_at DATETIME DEFAULT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  endpoint VARCHAR(500) NOT NULL,
+  data TEXT NOT NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+];
+
+const DEFAULT_SETTINGS = {
+  language: 'ar',
+  theme: 'system',
+  base_currency: 'EGP',
+  multi_currency: false,
+  currencies: [
+    { code: 'EGP', rate: 1 },
+    { code: 'USD', rate: 50 },
+    { code: 'EUR', rate: 54 },
+    { code: 'SAR', rate: 13.3 },
+    { code: 'GOLD21', rate: 4000 },
+  ],
+  codes: { commission_pct: 10, default_amount: 0, company_person_id: null, investment_id: null, income_category_id: null },
+  dashboard: { wallets: 'all', include_investments: false, include_receivables: false, include_payables: false },
+  duplicates: { window_days: 3 },
+  notifications: {
+    push_enabled: true,
+    repeat_hours: 24,
+    quiet_start: 23,
+    quiet_end: 8,
+    recurring_due: true,
+    recurring_overdue: true,
+    debt_due: true,
+    debt_due_days_before: 2,
+    low_balance: true,
+    budget_exceeded: true,
+    budget_warn_pct: 90,
+    duplicates: true,
+    pending_codes: true,
+    pending_codes_days: 7,
+    weekly_summary: true,
+    monthly_summary: true,
+    backup_reminder: true,
+    backup_every_days: 14,
+    goal_deadline: true,
+  },
+};
+
+async function migrate() {
+  for (const sql of TABLES) await q(sql);
+  // settings defaults
+  for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
+    const row = await one('SELECT k FROM settings WHERE k=?', [k]);
+    if (!row) await q('INSERT INTO settings (k,v) VALUES (?,?)', [k, JSON.stringify(v)]);
+  }
+  // admin user
+  const u = await one('SELECT id FROM users LIMIT 1');
+  if (!u) {
+    const username = process.env.ADMIN_USER || 'admin';
+    const pw = process.env.ADMIN_PASSWORD || 'change-me-now';
+    await q('INSERT INTO users (username,password_hash) VALUES (?,?)', [username, bcrypt.hashSync(pw, 10)]);
+    console.log('Created admin user', username);
+  }
+  // seed data on a fresh install
+  const seeded = await one("SELECT v FROM settings WHERE k='seeded'");
+  if (!seeded) {
+    await seed();
+    await q("INSERT INTO settings (k,v) VALUES ('seeded','true')");
+  }
+}
+
+async function seed() {
+  await q("INSERT INTO wallets (name,type,currency,opening_balance,color) VALUES ('كاش','cash','EGP',0,'#16a34a')");
+  const exp = [
+    ['أكل', ['مطاعم', 'سوبر ماركت']],
+    ['مواصلات', ['بنزين', 'تاكسي']],
+    ['فواتير', ['كهرباء', 'إنترنت', 'موبايل']],
+    ['سكن', ['إيجار']],
+    ['صحة', []],
+    ['ترفيه', []],
+    ['تسوق', []],
+    ['تعليم', []],
+    ['رسوم تحويل', []],
+    ['أخرى', []],
+  ];
+  for (const [name, subs] of exp) {
+    const r = await q("INSERT INTO categories (name,kind) VALUES (?, 'expense')", [name]);
+    for (const s of subs) await q("INSERT INTO categories (name,kind,parent_id) VALUES (?, 'expense', ?)", [s, r.insertId]);
+  }
+  const inc = ['مرتب', 'عائد استثمار', 'عمولة', 'أخرى'];
+  let commissionCat = null;
+  for (const name of inc) {
+    const r = await q("INSERT INTO categories (name,kind) VALUES (?, 'income')", [name]);
+    if (name === 'عمولة') commissionCat = r.insertId;
+  }
+  const p = await q("INSERT INTO people (name,kind,notes) VALUES ('الشركة','company','الشركة اللي بدفع أكوادها')");
+  const inv = await q("INSERT INTO investments (name,type,notes) VALUES ('الأكواد','business','عمولات دفع أكواد الشركة')");
+  const codes = { ...DEFAULT_SETTINGS.codes, company_person_id: p.insertId, investment_id: inv.insertId, income_category_id: commissionCat };
+  await q("UPDATE settings SET v=? WHERE k='codes'", [JSON.stringify(codes)]);
+}
+
+module.exports = { migrate, DEFAULT_SETTINGS };

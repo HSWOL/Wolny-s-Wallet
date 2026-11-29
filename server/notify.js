@@ -1,0 +1,196 @@
+const webpush = require('web-push');
+const { q, one } = require('./db');
+const L = require('./ledger');
+const { findDuplicates } = require('./duplicates');
+
+let vapid = null;
+async function getVapid() {
+  if (vapid) return vapid;
+  if (process.env.VAPID_PUBLIC && process.env.VAPID_PRIVATE) {
+    vapid = { publicKey: process.env.VAPID_PUBLIC, privateKey: process.env.VAPID_PRIVATE };
+  } else {
+    const row = await one("SELECT v FROM settings WHERE k='vapid'");
+    if (row) vapid = JSON.parse(row.v);
+    else {
+      vapid = webpush.generateVAPIDKeys();
+      await q("INSERT INTO settings (k,v) VALUES ('vapid',?)", [JSON.stringify(vapid)]);
+    }
+  }
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@example.com', vapid.publicKey, vapid.privateKey);
+  return vapid;
+}
+
+async function sendPush(payload) {
+  await getVapid();
+  const subs = await q('SELECT * FROM push_subscriptions');
+  for (const s of subs) {
+    try {
+      await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(payload));
+    } catch (e) {
+      if (e.statusCode === 404 || e.statusCode === 410) await q('DELETE FROM push_subscriptions WHERE id=?', [s.id]);
+    }
+  }
+}
+
+const T = {
+  ar: {
+    rec_soon: (n, d) => [`استحقاق قريب: ${n}`, `ميعاد الاستحقاق ${d}. أكد الدفع لما تدفع.`],
+    rec_today: (n) => [`النهارده ميعاد: ${n}`, 'اتدفع ولا لسه؟ افتح البند وأكد الدفع.'],
+    rec_over: (n, d) => [`متأخر: ${n}`, `كان مستحق ${d} ولسه متأكدش الدفع.`],
+    debt_in: (p, a, d) => [`تحصيل دين من ${p}`, `${a} مستحق ${d}.`],
+    debt_in_over: (p, a, d) => [`دين متأخر عند ${p}`, `${a} كان مستحق ${d} ولسه متحصلش.`],
+    debt_out: (p, a, d) => [`سداد دين لـ ${p}`, `${a} مستحق عليك ${d}.`],
+    low: (w, b) => [`رصيد منخفض: ${w}`, `الرصيد الحالي ${b}.`],
+    budget_warn: (c, p) => [`قربت تخلص ميزانية ${c}`, `صرفت ${p}% من ميزانية الشهر.`],
+    budget_over: (c, p) => [`عديت ميزانية ${c}`, `صرفت ${p}% من ميزانية الشهر.`],
+    dup: (c) => ['معاملات مشتبه في تكرارها', `فيه ${c} حالة محتاجة مراجعة.`],
+    codes: (c, d) => ['أكواد معلقة', `${c} كود لسه متدفعش من أكتر من ${d} يوم.`],
+    weekly: (i, e) => ['ملخص الأسبوع', `الدخل ${i} • المصروف ${e}`],
+    monthly: (i, e) => ['ملخص الشهر', `الدخل ${i} • المصروف ${e}`],
+    backup: () => ['وقت النسخة الاحتياطية', 'نزّل نسخة احتياطية من الإعدادات عشان بياناتك تفضل في أمان.'],
+    goal: (g, d) => [`هدف ادخار قرب ميعاده: ${g}`, `آخر ميعاد ${d}.`],
+  },
+  en: {
+    rec_soon: (n, d) => [`Due soon: ${n}`, `Due on ${d}. Confirm the payment when you pay.`],
+    rec_today: (n) => [`Due today: ${n}`, 'Paid yet? Open it and confirm the payment.'],
+    rec_over: (n, d) => [`Overdue: ${n}`, `Was due ${d} and is not confirmed yet.`],
+    debt_in: (p, a, d) => [`Collect from ${p}`, `${a} due ${d}.`],
+    debt_in_over: (p, a, d) => [`Overdue debt: ${p}`, `${a} was due ${d} and is not collected.`],
+    debt_out: (p, a, d) => [`Pay back ${p}`, `${a} due ${d}.`],
+    low: (w, b) => [`Low balance: ${w}`, `Current balance ${b}.`],
+    budget_warn: (c, p) => [`Budget almost used: ${c}`, `You spent ${p}% of this month's budget.`],
+    budget_over: (c, p) => [`Budget exceeded: ${c}`, `You spent ${p}% of this month's budget.`],
+    dup: (c) => ['Suspected duplicates', `${c} case(s) need review.`],
+    codes: (c, d) => ['Pending codes', `${c} code(s) unpaid for more than ${d} days.`],
+    weekly: (i, e) => ['Weekly summary', `Income ${i} • Expenses ${e}`],
+    monthly: (i, e) => ['Monthly summary', `Income ${i} • Expenses ${e}`],
+    backup: () => ['Time for a backup', 'Download a backup from Settings to keep your data safe.'],
+    goal: (g, d) => [`Savings goal deadline near: ${g}`, `Deadline ${d}.`],
+  },
+};
+
+function fmt(v, cur) { return `${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${cur}`; }
+
+let lastRun = 0;
+async function runChecks({ force = false } = {}) {
+  if (!force && Date.now() - lastRun < 10 * 60 * 1000) return 0;
+  lastRun = Date.now();
+  const ctx = await L.loadAll();
+  const s = ctx.settings;
+  const cfg = s.notifications || {};
+  const lang = s.language === 'en' ? 'en' : 'ar';
+  const t = T[lang];
+  const base = s.base_currency || 'EGP';
+  const today = L.today();
+  const hour = new Date(Date.now() + 2 * 3600 * 1000).getUTCHours();
+  const qs = Number(cfg.quiet_start ?? 23), qe = Number(cfg.quiet_end ?? 8);
+  const quiet = qs !== qe && (qs < qe ? hour >= qs && hour < qe : hour >= qs || hour < qe);
+  if (quiet && !force) return 0;
+  const bucket = Math.floor(Date.now() / (Math.max(1, Number(cfg.repeat_hours || 24)) * 3600 * 1000));
+  const created = [];
+  const add = async (type, [title, body], link, key) => {
+    try {
+      const r = await q('INSERT IGNORE INTO notifications (type,title,body,link,dedupe_key) VALUES (?,?,?,?,?)', [type, title, body, link, key]);
+      if (r.affectedRows) created.push({ title, body, link });
+    } catch (e) { console.error('notify', e.message); }
+  };
+  const days = (a, b) => Math.round((new Date(a) - new Date(b)) / 86400000);
+
+  if (cfg.recurring_due !== false || cfg.recurring_overdue !== false) {
+    const recs = await q('SELECT * FROM recurring WHERE deleted_at IS NULL AND active=1 AND notify=1');
+    for (const r of recs) {
+      const left = days(r.next_due, today);
+      if (left < 0 && cfg.recurring_overdue !== false) await add('recurring', t.rec_over(r.name, r.next_due), `/recurring`, `rec-over-${r.id}-${r.next_due}-${bucket}`);
+      else if (left === 0 && cfg.recurring_due !== false) await add('recurring', t.rec_today(r.name), `/recurring`, `rec-today-${r.id}-${r.next_due}-${bucket}`);
+      else if (left > 0 && left <= Number(r.remind_days_before) && cfg.recurring_due !== false) await add('recurring', t.rec_soon(r.name, r.next_due), `/recurring`, `rec-soon-${r.id}-${r.next_due}`);
+    }
+  }
+  if (cfg.debt_due !== false) {
+    const pb = L.personBalances(ctx);
+    const people = Object.fromEntries(ctx.people.map((p) => [p.id, p]));
+    for (const tx of ctx.txs) {
+      if (!tx.due_date || !tx.person_id || !people[tx.person_id]) continue;
+      const left = days(tx.due_date, today);
+      const p = people[tx.person_id];
+      const amount = fmt(tx.amount, tx.currency);
+      if (tx.type === 'lend' && pb[tx.person_id] > 0) {
+        if (left < 0) await add('debt', t.debt_in_over(p.name, amount, tx.due_date), `/people/${p.id}`, `debt-over-${tx.id}-${bucket}`);
+        else if (left <= Number(cfg.debt_due_days_before ?? 2)) await add('debt', t.debt_in(p.name, amount, tx.due_date), `/people/${p.id}`, `debt-in-${tx.id}-${left === 0 ? 'today' : 'soon'}`);
+      }
+      if (tx.type === 'borrow' && pb[tx.person_id] < 0 && left <= Number(cfg.debt_due_days_before ?? 2)) {
+        await add('debt', t.debt_out(p.name, amount, tx.due_date), `/people/${p.id}`, `debt-out-${tx.id}-${left < 0 ? bucket : left === 0 ? 'today' : 'soon'}`);
+      }
+    }
+  }
+  if (cfg.low_balance !== false) {
+    const wb = L.walletBalances(ctx);
+    for (const w of ctx.wallets) {
+      if (w.low_balance === null || w.low_balance === undefined || w.archived) continue;
+      if (wb[w.id] < Number(w.low_balance)) await add('low_balance', t.low(w.name, fmt(wb[w.id], w.currency)), `/wallets/${w.id}`, `low-${w.id}-${today}`);
+    }
+  }
+  if (cfg.budget_exceeded !== false) {
+    const month = today.slice(0, 7);
+    const monthExp = {};
+    for (const tx of ctx.txs) if (tx.date.startsWith(month)) for (const x of L.effects(tx).expense) if (x.category_id) monthExp[x.category_id] = (monthExp[x.category_id] || 0) + x.amount;
+    for (const c of ctx.categories) {
+      if (!(Number(c.monthly_budget) > 0)) continue;
+      let spent = 0;
+      for (const id of L.categoryTree(ctx, c.id)) spent += monthExp[id] || 0;
+      const pct = Math.round((spent / Number(c.monthly_budget)) * 100);
+      if (pct >= 100) await add('budget', t.budget_over(c.name, pct), `/categories/${c.id}`, `budget-over-${c.id}-${month}`);
+      else if (pct >= Number(cfg.budget_warn_pct ?? 90)) await add('budget', t.budget_warn(c.name, pct), `/categories/${c.id}`, `budget-warn-${c.id}-${month}`);
+    }
+  }
+  if (cfg.duplicates !== false) {
+    const pairs = await findDuplicates(ctx);
+    if (pairs.length) await add('duplicates', t.dup(pairs.length), '/duplicates', `dup-${pairs.map((p) => p.key).sort().join('|').slice(0, 150)}`);
+  }
+  if (cfg.pending_codes !== false) {
+    const d = Number(cfg.pending_codes_days ?? 7);
+    const row = await one("SELECT COUNT(*) c FROM codes WHERE deleted_at IS NULL AND status='pending' AND created_at < DATE_SUB(NOW(), INTERVAL ? DAY)", [d]);
+    if (row.c > 0) await add('codes', t.codes(row.c, d), '/codes', `codes-${row.c}-${bucket}`);
+  }
+  const sumRange = (from, to) => {
+    let inc = 0, ex = 0;
+    for (const tx of ctx.txs) if (tx.date >= from && tx.date <= to) { const e = L.effects(tx); inc += e.income.reduce((a, x) => a + x.amount, 0); ex += e.expense.reduce((a, x) => a + x.amount, 0); }
+    return [fmt(inc, base), fmt(ex, base)];
+  };
+  const dow = new Date(today + 'T00:00:00Z').getUTCDay();
+  if (cfg.weekly_summary !== false && dow === 6) { // Saturday
+    const from = new Date(new Date(today).getTime() - 7 * 86400000).toISOString().slice(0, 10);
+    const to = new Date(new Date(today).getTime() - 86400000).toISOString().slice(0, 10);
+    await add('summary', t.weekly(...sumRange(from, to)), `/reports?from=${from}&to=${to}`, `weekly-${today}`);
+  }
+  if (cfg.monthly_summary !== false && today.endsWith('-01')) {
+    const d = new Date(today + 'T00:00:00Z'); d.setUTCDate(0);
+    const to = d.toISOString().slice(0, 10); const from = to.slice(0, 8) + '01';
+    await add('summary', t.monthly(...sumRange(from, to)), `/reports?from=${from}&to=${to}`, `monthly-${to.slice(0, 7)}`);
+  }
+  if (cfg.backup_reminder !== false) {
+    const last = s.last_backup || null;
+    const every = Number(cfg.backup_every_days ?? 14);
+    const firstTx = ctx.txs.length ? ctx.txs[ctx.txs.length - 1].date : today;
+    const ref = last ? last.slice(0, 10) : firstTx;
+    if (days(today, ref) >= every && ctx.txs.length) await add('backup', t.backup(), '/settings/backup', `backup-${ref}-${Math.floor(days(today, ref) / every)}`);
+  }
+  if (cfg.goal_deadline !== false) {
+    const goals = await q('SELECT * FROM goals WHERE deleted_at IS NULL AND deadline IS NOT NULL');
+    for (const g of goals) {
+      const left = days(g.deadline, today);
+      if (left >= 0 && left <= 7) await add('goal', t.goal(g.name, g.deadline), '/goals', `goal-${g.id}-${g.deadline}`);
+    }
+  }
+  if (created.length && cfg.push_enabled !== false) {
+    for (const c of created.slice(0, 5)) await sendPush({ title: c.title, body: c.body, url: c.link });
+    if (created.length > 5) await sendPush({ title: lang === 'ar' ? `${created.length} تنبيهات جديدة` : `${created.length} new alerts`, body: '', url: '/notifications' });
+  }
+  return created.length;
+}
+
+function startScheduler() {
+  setInterval(() => runChecks().catch((e) => console.error('checks', e.message)), 30 * 60 * 1000);
+  setTimeout(() => runChecks({ force: false }).catch((e) => console.error('checks', e.message)), 15000);
+}
+
+module.exports = { runChecks, startScheduler, getVapid, sendPush };

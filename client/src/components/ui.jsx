@@ -1,0 +1,161 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { t } from '../i18n';
+import { money, PERIODS, periodRange, curLabel } from '../util';
+import { useApp } from '../store';
+
+export function Modal({ title, onClose, children, footer, wide }) {
+  useEffect(() => {
+    const h = (e) => e.key === 'Escape' && onClose && onClose();
+    window.addEventListener('keydown', h);
+    document.body.style.overflow = 'hidden';
+    return () => { window.removeEventListener('keydown', h); document.body.style.overflow = ''; };
+  }, [onClose]);
+  return (
+    <div className="modal-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
+      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+        <div className="modal-head"><h2>{title}</h2><button className="btn ghost icon" onClick={onClose} aria-label={t('close')}>✕</button></div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+export const Field = ({ label, children, className = '' }) => <label className={`field ${className}`}><span>{label}</span>{children}</label>;
+
+export function Seg({ value, onChange, options }) {
+  return <div className="seg">{options.map((o) => <button type="button" key={o.value} className={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)}>{o.label}</button>)}</div>;
+}
+
+export function MultiSelect({ options, value = [], onChange, placeholder }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const ref = useRef();
+  useEffect(() => {
+    const h = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, []);
+  const vals = value.map(String);
+  const toggle = (v) => onChange(vals.includes(String(v)) ? value.filter((x) => String(x) !== String(v)) : [...value, v]);
+  const label = vals.length ? options.filter((o) => vals.includes(String(o.value))).map((o) => o.label).join('، ') : placeholder || t('all');
+  const shown = options.filter((o) => !q || String(o.label).toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="ms" ref={ref}>
+      <button type="button" className="ms-btn" onClick={() => setOpen(!open)}>{label}</button>
+      {open && (
+        <div className="ms-pop">
+          {options.length > 8 && <input className="input" style={{ marginBottom: 6 }} placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />}
+          {vals.length > 0 && <button type="button" className="btn sm ghost" onClick={() => onChange([])}>{t('clear_filters')}</button>}
+          {shown.map((o) => (
+            <label key={o.value} style={{ paddingInlineStart: 8 + (o.depth || 0) * 16 }}>
+              <input type="checkbox" checked={vals.includes(String(o.value))} onChange={() => toggle(o.value)} />
+              {o.color && <span className="dot" style={{ background: o.color }} />}{o.label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Stat({ label, value, sub, cls = '', onClick }) {
+  return (
+    <div className={`card stat ${onClick ? 'clickable' : ''}`} onClick={onClick}>
+      <span className="label">{label}</span>
+      <span className={`value num ${cls}`}>{value}</span>
+      {sub && <span className="small muted">{sub}</span>}
+    </div>
+  );
+}
+
+export const Empty = ({ text }) => <div className="empty">{text || t('empty')}</div>;
+export const Money = ({ v, cur, plus, cls }) => <span className={`num ${cls ?? (Number(v) < 0 ? 'neg' : '')}`}>{money(v, cur, { plus })}</span>;
+
+export function categoryOptions(categories, kind) {
+  const roots = categories.filter((c) => !c.parent_id && (!kind || c.kind === kind || c.kind === 'both'));
+  const out = [];
+  const walk = (c, depth) => {
+    out.push({ value: c.id, label: c.name, depth, color: c.color });
+    categories.filter((x) => x.parent_id === c.id).forEach((x) => walk(x, depth + 1));
+  };
+  roots.forEach((c) => walk(c, 0));
+  return out;
+}
+
+export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
+  const { data } = useApp();
+  const opts = categoryOptions(data.categories, kind);
+  return (
+    <select className="input" value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+      {allowEmpty && <option value="">{t('pick')}</option>}
+      {opts.map((o) => <option key={o.value} value={o.value}>{'  '.repeat(o.depth * 2)}{o.depth ? '↳ ' : ''}{o.label}</option>)}
+    </select>
+  );
+}
+
+export function EntitySelect({ items, value, onChange, allowEmpty = true, emptyLabel, render }) {
+  return (
+    <select className="input" value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+      {allowEmpty && <option value="">{emptyLabel || t('pick')}</option>}
+      {items.map((x) => <option key={x.id} value={x.id}>{render ? render(x) : x.name}</option>)}
+    </select>
+  );
+}
+
+export function WalletSelect({ value, onChange, allowEmpty = true, emptyLabel, exclude }) {
+  const { data } = useApp();
+  const items = data.wallets.filter((w) => (!w.archived || w.id === value) && w.id !== exclude);
+  return <EntitySelect items={items} value={value} onChange={onChange} allowEmpty={allowEmpty} emptyLabel={emptyLabel} render={(w) => `${w.name} (${money(w.balance, w.currency)})`} />;
+}
+
+export function PeriodPicker({ value, onChange }) {
+  // value: { period, from, to }
+  const set = (period) => {
+    if (period === 'custom') return onChange({ ...value, period });
+    onChange({ period, ...periodRange(period) });
+  };
+  return (
+    <div className="row wrap">
+      <select className="input" style={{ width: 'auto' }} value={value.period} onChange={(e) => set(e.target.value)}>
+        {PERIODS.map((p) => <option key={p} value={p}>{t('p_' + p)}</option>)}
+      </select>
+      {value.period === 'custom' && (
+        <>
+          <input type="date" className="input" style={{ width: 'auto' }} value={value.from || ''} onChange={(e) => onChange({ ...value, from: e.target.value })} />
+          <span className="muted">→</span>
+          <input type="date" className="input" style={{ width: 'auto' }} value={value.to || ''} onChange={(e) => onChange({ ...value, to: e.target.value })} />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function Lightbox({ src, onClose }) {
+  if (!src) return null;
+  return <div className="lightbox" onClick={onClose}><img src={src} alt="" /></div>;
+}
+
+export function ChartTip({ active, payload, label, labelFormatter, cur }) {
+  if (!active || !payload || !payload.length) return null;
+  return (
+    <div className="tt">
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>{labelFormatter ? labelFormatter(label) : label}</div>
+      {payload.map((p) => (
+        <div key={p.dataKey + p.name} className="row" style={{ gap: 6 }}>
+          <span className="dot" style={{ background: p.color || p.fill }} />
+          <span className="muted">{p.name}</span>
+          <span className="num" style={{ marginInlineStart: 'auto' }}>{money(p.value, cur)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export const typeClass = (type) => ({ expense: 'expense', income: 'income', transfer: 'transfer', lend: 'debt', borrow: 'debt', repay_in: 'debt', repay_out: 'debt', invest_in: 'invest', invest_out: 'invest' })[type];
+export const typeIcon = (type) => ({ expense: '↑', income: '↓', transfer: '⇄', lend: '🤝', borrow: '🤲', repay_in: '💵', repay_out: '💸', invest_in: '📈', invest_out: '📤' })[type];
+export const curOpt = (c) => `${c} – ${curLabel(c)}`;
+
+export function useConfirm() {
+  return (msg) => window.confirm(msg);
+}

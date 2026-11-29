@@ -1,0 +1,158 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { api } from '../api';
+import { t } from '../i18n';
+import { useApp } from '../store';
+import { money, fdate } from '../util';
+import { Money, Empty } from '../components/ui';
+import { TxRow } from '../components/TxList';
+import { BarsChart, Donut, LinesChart } from '../components/charts';
+
+export function payRecurring(openTx, r) {
+  openTx({ type: r.type, amount: r.amount, wallet_id: r.wallet_id, category_id: r.category_id, person_id: r.person_id, investment_id: r.investment_id, recurring_id: r.id, notes: r.name, date: undefined });
+}
+
+export default function Dashboard() {
+  const { data, version, openTx, toastError, maps } = useApp();
+  const [d, setD] = useState(null);
+  const nav = useNavigate();
+  useEffect(() => { api.get('/dashboard').then(setD).catch(toastError); }, [version]); // eslint-disable-line
+  if (!d) return <Empty text={t('loading')} />;
+  const nw = d.networth;
+  const cfg = data.settings.dashboard || {};
+  const today = data.today;
+  return (
+    <div className="col" style={{ gap: 16 }}>
+      <div className="grid g3">
+        <div className="card hero" style={{ gridColumn: 'span 2' }}>
+          <div className="row between"><span className="label">{t('headline_net')}</span><Link to="/settings/dashboard" className="chip" style={{ color: '#fff' }}>✎ {t('customize')}</Link></div>
+          <div className="big num" style={{ margin: '6px 0 10px' }}>{money(nw.headline)}</div>
+          <div className="chips">
+            <span className="chip">{t('wallets')}: {cfg.wallets === 'all' || !cfg.wallets ? t('all') : cfg.wallets.length}</span>
+            {cfg.include_investments && <span className="chip">+ {t('investments')}</span>}
+            {cfg.include_receivables && <span className="chip">+ {t('receivables')}</span>}
+            {cfg.include_payables && <span className="chip">− {t('payables')}</span>}
+          </div>
+        </div>
+        <div className="card stat">
+          <span className="label">{t('net_worth')}</span>
+          <span className="value num">{money(nw.net_worth)}</span>
+          <div className="col small" style={{ gap: 3, marginTop: 6 }}>
+            <div className="row between"><span className="muted">{t('cash')}</span><Money v={nw.cash} /></div>
+            <div className="row between"><span className="muted">{t('investments')}</span><Money v={nw.investments} /></div>
+            <div className="row between"><span className="muted">{t('receivables')}</span><Money v={nw.receivables} cls="pos" /></div>
+            <div className="row between"><span className="muted">{t('payables')}</span><Money v={-nw.payables} /></div>
+          </div>
+        </div>
+      </div>
+
+      <div className="kpi-row">
+        <div className="card stat clickable" onClick={() => nav('/reports')}><span className="label">{t('incomes')} · {t('this_month')}</span><span className="value num pos">{money(d.month.income)}</span></div>
+        <div className="card stat clickable" onClick={() => nav('/reports')}><span className="label">{t('expenses')} · {t('this_month')}</span><span className="value num neg">{money(d.month.expense)}</span></div>
+        <div className="card stat"><span className="label">{t('net')} · {t('this_month')}</span><span className={`value num ${d.month.net < 0 ? 'neg' : ''}`}>{money(d.month.net)}</span></div>
+        <div className="card stat"><span className="label">{t('savings_rate')}</span><span className="value num">{d.month.savings_rate === null ? '—' : d.month.savings_rate + '%'}</span></div>
+      </div>
+
+      {(d.recurring.length > 0 || d.upcoming_debts.length > 0) && (
+        <div className="grid g2">
+          {d.recurring.length > 0 && (
+            <div className="card">
+              <div className="card-head"><h3>🔁 {t('due_items')}</h3><Link to="/recurring" className="small">{t('view_all')}</Link></div>
+              {d.recurring.map((r) => (
+                <div key={r.id} className="row between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                  <div><div style={{ fontWeight: 600 }}>{r.name}</div><div className={`small ${r.next_due < today ? 'neg' : r.next_due === today ? 'warn' : 'muted'}`}>{r.next_due < today ? t('overdue') : r.next_due === today ? t('due_now') : fdate(r.next_due)} · {money(r.amount)}</div></div>
+                  <button className="btn sm primary" onClick={() => payRecurring(openTx, r)}>✓ {t('mark_paid')}</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {d.upcoming_debts.length > 0 && (
+            <div className="card">
+              <div className="card-head"><h3>⏰ {t('upcoming_debts')}</h3></div>
+              {d.upcoming_debts.map((x) => (
+                <div key={x.id} className="row between clickable" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }} onClick={() => nav('/people/' + x.person_id)}>
+                  <div><div style={{ fontWeight: 600 }}>{maps.people[x.person_id]?.name}</div><div className={`small ${x.due_date < today ? 'neg' : 'muted'}`}>{t('ts_' + x.type)} · {fdate(x.due_date)}</div></div>
+                  <Money v={x.amount} cur={x.currency} cls={x.type === 'lend' ? 'pos' : 'neg'} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid g2">
+        <div className="card">
+          <div className="card-head"><h3>{t('income_vs_expense')} · {t('last_6_months')}</h3><Link to="/reports" className="small">{t('reports')}</Link></div>
+          <BarsChart data={d.trend} series={[{ key: 'income', name: t('incomes'), color: 'var(--pos)' }, { key: 'expense', name: t('expenses'), color: 'var(--neg)' }]} />
+        </div>
+        <div className="card">
+          <div className="card-head"><h3>{t('expenses')} · {t('by_category')} · {t('this_month')}</h3></div>
+          {d.expense_by_category.length ? <Donut data={d.expense_by_category.map((c) => ({ id: c.id, name: c.id === 'fees' ? t('fees') : c.name || t('uncategorized'), value: c.amount, color: c.color }))} onClick={(c) => c.id && !isNaN(c.id) && nav('/categories/' + c.id)} /> : <Empty />}
+        </div>
+      </div>
+
+      <div className="grid g2">
+        <div className="card">
+          <div className="card-head"><h3>{t('net_worth')}</h3></div>
+          <LinesChart area data={d.networth_trend} series={[{ key: 'net_worth', name: t('net_worth'), color: 'var(--accent)' }]} height={220} />
+        </div>
+        <div className="card">
+          <div className="card-head"><h3>👛 {t('wallets')}</h3><Link to="/wallets" className="small">{t('view_all')}</Link></div>
+          {data.wallets.filter((w) => !w.archived).map((w) => (
+            <div key={w.id} className="row between clickable" style={{ padding: '7px 0' }} onClick={() => nav('/wallets/' + w.id)}>
+              <span className="row"><span className="dot" style={{ background: w.color || 'var(--accent)' }} />{w.name}</span>
+              <Money v={w.balance} cur={w.currency} />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {(d.budgets.length > 0 || d.goals.length > 0) && (
+        <div className="grid g2">
+          {d.budgets.length > 0 && (
+            <div className="card">
+              <div className="card-head"><h3>{t('r_budgets')}</h3><Link to="/goals" className="small">{t('view_all')}</Link></div>
+              {d.budgets.map((b) => (
+                <div key={b.id} className="col" style={{ gap: 4, marginBottom: 10 }}>
+                  <div className="row between small"><span>{b.name}</span><span className="num">{money(b.spent)} / {money(b.budget)}</span></div>
+                  <div className={`progress ${b.pct >= 100 ? 'over' : b.pct >= 85 ? 'near' : ''}`}><div style={{ width: Math.min(100, b.pct) + '%' }} /></div>
+                </div>
+              ))}
+            </div>
+          )}
+          {d.goals.length > 0 && (
+            <div className="card">
+              <div className="card-head"><h3>🎯 {t('goals_title')}</h3><Link to="/goals" className="small">{t('view_all')}</Link></div>
+              {d.goals.map((g) => { const pct = Math.round((g.saved / g.target) * 100); return (
+                <div key={g.id} className="col" style={{ gap: 4, marginBottom: 10 }}>
+                  <div className="row between small"><span>{g.name}</span><span className="num">{pct}%</span></div>
+                  <div className="progress"><div style={{ width: Math.min(100, pct) + '%' }} /></div>
+                </div>
+              ); })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {d.investments.length > 0 && (
+        <div className="card">
+          <div className="card-head"><h3>📈 {t('investments')} · {t('this_month')}</h3><Link to="/investments" className="small">{t('view_all')}</Link></div>
+          <div className="tbl-wrap"><table className="tbl">
+            <thead><tr><th>{t('name')}</th><th>{t('capital')}</th><th>{t('current_value')}</th><th>{t('period_profit')}</th><th>{t('roi')}</th></tr></thead>
+            <tbody>{d.investments.map((i) => (
+              <tr key={i.id} className="clickable" onClick={() => nav('/investments/' + i.id)}>
+                <td>{i.name}</td><td><Money v={i.capital} /></td><td><Money v={i.current_value} /></td><td><Money v={i.period_profit} cls={i.period_profit >= 0 ? 'pos' : 'neg'} /></td><td className="num">{i.period_roi === null ? '—' : i.period_roi + '%'}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-head"><h3>{t('recent_tx')}</h3><Link to="/transactions" className="small">{t('view_all')}</Link></div>
+        {d.recent.length ? d.recent.map((tx) => <TxRowLink key={tx.id} tx={tx} />) : <Empty text={t('empty')} />}
+      </div>
+    </div>
+  );
+}
+function TxRowLink({ tx }) { const { editTx } = useApp(); return <TxRow tx={tx} onClick={() => editTx(tx.id)} />; }

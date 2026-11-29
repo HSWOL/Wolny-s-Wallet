@@ -1,0 +1,145 @@
+import React, { useEffect, useState } from 'react';
+import { NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useApp, applyTheme, applyLang } from './store';
+import { t } from './i18n';
+import { api } from './api';
+import TxForm from './components/TxForm';
+import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
+import Transactions from './pages/Transactions';
+import { Wallets, WalletDetail } from './pages/Wallets';
+import { People, PersonDetail, PersonStatement } from './pages/People';
+import { Categories, CategoryDetail } from './pages/Categories';
+import { Investments, InvestmentDetail } from './pages/Investments';
+import { TagDetail } from './pages/Tags';
+import Recurring from './pages/Recurring';
+import Codes from './pages/Codes';
+import Duplicates from './pages/Duplicates';
+import Reports from './pages/Reports';
+import Goals from './pages/Goals';
+import Notifications from './pages/Notifications';
+import Settings from './pages/Settings';
+import Trash from './pages/Trash';
+import Audit from './pages/Audit';
+
+const NAV = [
+  { to: '/', ico: '🏠', key: 'dashboard', end: true },
+  { to: '/transactions', ico: '🧾', key: 'transactions' },
+  { to: '/wallets', ico: '👛', key: 'wallets' },
+  { to: '/people', ico: '🤝', key: 'people' },
+  { to: '/investments', ico: '📈', key: 'investments' },
+  { to: '/codes', ico: '🔢', key: 'codes', badge: 'codes', soft: true },
+  { to: '/categories', ico: '🗂️', key: 'categories' },
+  { to: '/recurring', ico: '🔁', key: 'recurring', badge: 'recurring' },
+  { to: '/duplicates', ico: '👯', key: 'duplicates', badge: 'duplicates' },
+  { to: '/reports', ico: '📊', key: 'reports' },
+  { to: '/goals', ico: '🎯', key: 'goals' },
+  'sep',
+  { to: '/notifications', ico: '🔔', key: 'notifications', badge: 'notifications' },
+  { to: '/settings', ico: '⚙️', key: 'settings' },
+  { to: '/trash', ico: '🗑️', key: 'trash' },
+  { to: '/audit', ico: '🕘', key: 'audit' },
+];
+
+function Sidebar({ open, onNav }) {
+  const { data, setAuthed } = useApp();
+  const b = data?.badges || {};
+  const logout = async () => { await api.post('/auth/logout'); setAuthed(false); };
+  return (
+    <aside className={`sidebar ${open ? 'open' : ''}`}>
+      <div className="brand"><img src="/icon.svg" alt="" />{t('app_name')}</div>
+      {NAV.map((n, i) => n === 'sep' ? <div key={i} className="nav-sep" /> : (
+        <NavLink key={n.to} to={n.to} end={n.end} className="nav-link" onClick={onNav}>
+          <span className="ico">{n.ico}</span>{t(n.key)}
+          {n.badge && b[n.badge] > 0 && <span className={`badge ${n.soft ? 'soft' : ''}`}>{b[n.badge]}</span>}
+        </NavLink>
+      ))}
+      <div style={{ flex: 1 }} />
+      <button className="nav-link btn ghost" style={{ justifyContent: 'flex-start' }} onClick={logout}><span className="ico">🚪</span>{t('logout')}</button>
+    </aside>
+  );
+}
+
+function Topbar({ onMenu }) {
+  const { data, saveSettings, lang } = useApp();
+  const nav = useNavigate();
+  const [q, setQ] = useState('');
+  const theme = data.settings.theme || 'system';
+  const nextTheme = { system: 'light', light: 'dark', dark: 'system' }[theme];
+  return (
+    <header className="topbar">
+      <button className="btn ghost icon show-m" onClick={onMenu} aria-label="menu">☰</button>
+      <form className="search" onSubmit={(e) => { e.preventDefault(); nav('/transactions?q=' + encodeURIComponent(q)); }}>
+        <input className="input" placeholder={t('search_ph')} value={q} onChange={(e) => setQ(e.target.value)} />
+      </form>
+      <button className="btn ghost icon" title={t('theme')} onClick={() => saveSettings({ theme: nextTheme })}>{theme === 'dark' ? '🌙' : theme === 'light' ? '☀️' : '🌓'}</button>
+      <button className="btn ghost sm" onClick={() => saveSettings({ language: lang === 'ar' ? 'en' : 'ar' })}>{lang === 'ar' ? 'EN' : 'ع'}</button>
+      <NavLink to="/notifications" className="btn ghost icon" style={{ position: 'relative' }}>🔔{data.badges.notifications > 0 && <span className="badge" style={{ position: 'absolute', top: -2, insetInlineEnd: -4 }}>{data.badges.notifications}</span>}</NavLink>
+    </header>
+  );
+}
+
+export default function App() {
+  const { authed, data, openTx, txModal, refresh } = useApp();
+  const [menu, setMenu] = useState(false);
+  const loc = useLocation();
+  const [sp, setSp] = useSearchParams();
+  useEffect(() => { setMenu(false); }, [loc.pathname]);
+  useEffect(() => { if (data && sp.get('add') === '1') { openTx(); sp.delete('add'); setSp(sp, { replace: true }); } }, [data]); // eslint-disable-line
+  useEffect(() => {
+    const h = () => document.visibilityState === 'visible' && authed && refresh();
+    document.addEventListener('visibilitychange', h);
+    return () => document.removeEventListener('visibilitychange', h);
+  }, [authed, refresh]);
+
+  if (authed === null) return <div className="login-wrap"><div className="muted">{t('loading')}</div></div>;
+  if (!authed) return <Login />;
+  if (!data) return <div className="login-wrap"><div className="muted">{t('loading')}</div></div>;
+  const printView = loc.pathname.endsWith('/statement');
+  if (printView) return <Routes><Route path="/people/:id/statement" element={<PersonStatement />} /></Routes>;
+
+  return (
+    <div className="app">
+      <Sidebar open={menu} onNav={() => setMenu(false)} />
+      {menu && <div className="backdrop" onClick={() => setMenu(false)} />}
+      <div className="main">
+        <Topbar onMenu={() => setMenu(true)} />
+        <main className="content">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/transactions" element={<Transactions />} />
+            <Route path="/wallets" element={<Wallets />} />
+            <Route path="/wallets/:id" element={<WalletDetail />} />
+            <Route path="/people" element={<People />} />
+            <Route path="/people/:id" element={<PersonDetail />} />
+            <Route path="/categories" element={<Categories />} />
+            <Route path="/categories/:id" element={<CategoryDetail />} />
+            <Route path="/investments" element={<Investments />} />
+            <Route path="/investments/:id" element={<InvestmentDetail />} />
+            <Route path="/tags/:id" element={<TagDetail />} />
+            <Route path="/recurring" element={<Recurring />} />
+            <Route path="/codes" element={<Codes />} />
+            <Route path="/duplicates" element={<Duplicates />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/goals" element={<Goals />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/settings/:tab" element={<Settings />} />
+            <Route path="/trash" element={<Trash />} />
+            <Route path="/audit" element={<Audit />} />
+            <Route path="*" element={<Dashboard />} />
+          </Routes>
+        </main>
+      </div>
+      <button className="fab" onClick={() => openTx()} aria-label={t('add_tx')}>+</button>
+      <nav className="bottom-nav">
+        <NavLink to="/" end><span className="ico">🏠</span>{t('dashboard')}</NavLink>
+        <NavLink to="/transactions"><span className="ico">🧾</span>{t('transactions')}</NavLink>
+        <NavLink to="/codes"><span className="ico">🔢</span>{t('codes')}</NavLink>
+        <NavLink to="/reports"><span className="ico">📊</span>{t('reports')}</NavLink>
+        <button onClick={() => setMenu(true)}><span className="ico">☰</span>{t('more')}</button>
+      </nav>
+      {txModal && <TxForm />}
+    </div>
+  );
+}

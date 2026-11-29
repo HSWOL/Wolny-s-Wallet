@@ -1,0 +1,243 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { t } from '../i18n';
+import { useApp } from '../store';
+import { fileToDataUrl, fdatetime, money, todayStr } from '../util';
+import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox } from './ui';
+
+const MAIN = ['expense', 'income', 'transfer'];
+const DEBT = ['lend', 'borrow', 'repay_in', 'repay_out'];
+const INV = ['invest_in', 'invest_out'];
+const SEND = ['expense', 'transfer', 'lend', 'repay_out', 'invest_in'];
+
+const blank = () => ({
+  type: 'expense', amount: '', date: todayStr(), wallet_id: null, to_wallet_id: null, to_amount: '', person_id: null, category_id: null,
+  investment_id: null, income_target: 'wallet', fee: '', fee_mode: 'debt', funding_wallet_id: null, funding_fee: '', reference_no: '', notes: '',
+  due_date: '', tag_ids: [], splits: [], recurring_id: null,
+});
+
+export default function TxForm() {
+  const { data, maps, txModal, closeTx, changed, toast, toastError } = useApp();
+  const editing = txModal?.id;
+  const [f, setF] = useState(null);
+  const [orig, setOrig] = useState(null);
+  const [useSplit, setUseSplit] = useState(false);
+  const [useFunding, setUseFunding] = useState(false);
+  const [uploads, setUploads] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [lightbox, setLightbox] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [more, setMore] = useState(false);
+
+  useEffect(() => {
+    if (!txModal) return;
+    setUploads([]); setShowHistory(false);
+    if (editing) {
+      api.get('/transactions/' + editing).then((tx) => {
+        setOrig(tx);
+        setF({ ...blank(), ...tx, amount: String(tx.amount), fee: Number(tx.fee) ? String(tx.fee) : '', funding_fee: Number(tx.funding_fee) ? String(tx.funding_fee) : '', to_amount: tx.to_amount ?? '', due_date: tx.due_date || '', reference_no: tx.reference_no || '', notes: tx.notes || '', income_target: tx.income_target || 'wallet', fee_mode: tx.fee_mode || 'debt', splits: tx.splits.map((s) => ({ ...s, amount: String(s.amount) })) });
+        setUseSplit(!!tx.is_split); setUseFunding(!!tx.funding_wallet_id);
+        setMore(!!(tx.reference_no || tx.fee > 0 || tx.funding_wallet_id || tx.is_split || tx.attachment_list?.length || tx.tag_ids?.length));
+      }).catch((e) => { toastError(e); closeTx(); });
+    } else {
+      const p = txModal.prefill || {};
+      const defWallet = data.wallets.find((w) => !w.archived)?.id || null;
+      setOrig(null);
+      setF({ ...blank(), wallet_id: defWallet, ...p, amount: p.amount ? String(p.amount) : '' });
+      setUseSplit(false); setUseFunding(false); setMore(!!p.reference_no);
+    }
+  }, [txModal]); // eslint-disable-line
+
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const splitSum = useMemo(() => (f?.splits || []).reduce((a, s) => a + Number(s.amount || 0), 0), [f]);
+  if (!txModal || !f) return null;
+
+  const isDebt = DEBT.includes(f.type);
+  const isInv = INV.includes(f.type);
+  const needsWallet = !(f.type === 'income' && f.income_target !== 'wallet');
+  const wallet = maps.wallets[f.wallet_id];
+  const toWallet = maps.wallets[f.to_wallet_id];
+  const cur = wallet?.currency || data.settings.base_currency;
+  const canSplit = ['expense', 'income', 'lend', 'borrow', 'repay_in', 'repay_out'].includes(f.type);
+  const canFee = ['transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in'].includes(f.type);
+  const canFund = SEND.includes(f.type) && f.type !== 'transfer';
+
+  const addFiles = async (files) => {
+    const list = [];
+    for (const file of files) list.push(await fileToDataUrl(file));
+    setUploads((u) => [...u, ...list]);
+  };
+
+  const submit = async () => {
+    if (useSplit && Math.abs(splitSum - Number(f.amount)) > 0.009) return toast(t('split_sum_mismatch'), 'err');
+    setBusy(true);
+    try {
+      const body = {
+        ...f,
+        splits: useSplit ? f.splits : [],
+        funding_wallet_id: useFunding ? f.funding_wallet_id : null,
+        funding_fee: useFunding ? f.funding_fee : 0,
+        uploads,
+      };
+      delete body.attachment_list; delete body.history;
+      if (editing) await api.put('/transactions/' + editing, body);
+      else await api.post('/transactions', body);
+      toast(t('saved'));
+      closeTx();
+      changed();
+    } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (!window.confirm(t('confirm_delete'))) return;
+    try { await api.del('/transactions/' + editing); toast(t('deleted')); closeTx(); changed(); } catch (e) { toastError(e); }
+  };
+  const removeAttachment = async (id) => {
+    if (!window.confirm(t('confirm_delete'))) return;
+    await api.del('/attachments/' + id);
+    setOrig((o) => ({ ...o, attachment_list: o.attachment_list.filter((a) => a.id !== id) }));
+    changed();
+  };
+
+  const typeGroup = MAIN.includes(f.type) ? f.type : isDebt ? 'debt' : 'inv';
+
+  return (
+    <Modal title={editing ? t('edit') : t('add_tx')} onClose={closeTx} footer={<>
+      {editing && <button className="btn danger" onClick={remove} style={{ marginInlineEnd: 'auto' }}>🗑 {t('delete')}</button>}
+      <button className="btn" onClick={closeTx}>{t('cancel')}</button>
+      <button className="btn primary" disabled={busy} onClick={submit}>{t('save')}</button>
+    </>}>
+      <Seg value={typeGroup} onChange={(g) => set({ type: g === 'debt' ? 'lend' : g === 'inv' ? 'invest_in' : g })} options={[
+        { value: 'expense', label: t('t_expense') }, { value: 'income', label: t('t_income') }, { value: 'transfer', label: t('ts_transfer') },
+        { value: 'debt', label: t('r_debts') }, { value: 'inv', label: t('investment') },
+      ]} />
+      {isDebt && <Seg value={f.type} onChange={(type) => set({ type })} options={DEBT.map((x) => ({ value: x, label: t('t_' + x) }))} />}
+      {isInv && <Seg value={f.type} onChange={(type) => set({ type })} options={INV.map((x) => ({ value: x, label: t('t_' + x) }))} />}
+
+      <div className="grid g2">
+        <Field label={`${t('amount')} (${cur})`}><input type="number" inputMode="decimal" step="0.01" className="input" style={{ fontSize: '1.2rem', fontWeight: 600 }} value={f.amount} onChange={(e) => set({ amount: e.target.value })} autoFocus={!editing} /></Field>
+        <Field label={t('date')}><input type="date" className="input" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+      </div>
+
+      {f.type === 'income' && (
+        <Field label={t('income_target')}>
+          <Seg value={f.income_target} onChange={(v) => set({ income_target: v })} options={[{ value: 'wallet', label: t('target_wallet') }, { value: 'capital', label: t('target_capital') }, { value: 'receivable', label: t('target_receivable') }]} />
+        </Field>
+      )}
+
+      <div className="grid g2">
+        {needsWallet && <Field label={f.type === 'transfer' ? t('from') : t('wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} /></Field>}
+        {f.type === 'transfer' && <Field label={t('to_wallet')}><WalletSelect value={f.to_wallet_id} onChange={(v) => set({ to_wallet_id: v })} exclude={f.wallet_id} /></Field>}
+        {f.type === 'transfer' && toWallet && wallet && toWallet.currency !== wallet.currency && (
+          <Field label={`${t('to_amount')} (${toWallet.currency})`}><input type="number" className="input" value={f.to_amount} onChange={(e) => set({ to_amount: e.target.value })} /></Field>
+        )}
+        {['expense', 'income'].includes(f.type) && <Field label={t('category')}><CategorySelect kind={f.type} value={f.category_id} onChange={(v) => set({ category_id: v })} /></Field>}
+        {(isDebt || (f.type === 'income' && f.income_target === 'receivable')) && <Field label={t('person')}><EntitySelect items={data.people} value={f.person_id} onChange={(v) => set({ person_id: v })} /></Field>}
+        {(isInv || f.type === 'income' || f.type === 'expense') && (
+          <Field label={t('investment') + (isInv || f.income_target === 'capital' ? '' : ` (${t('none')}?)`)}>
+            <EntitySelect items={data.investments.filter((i) => i.status !== 'closed' || i.id === f.investment_id)} value={f.investment_id} onChange={(v) => set({ investment_id: v })} emptyLabel={isInv ? t('pick') : t('none')} />
+          </Field>
+        )}
+        {['lend', 'borrow'].includes(f.type) && <Field label={t('due_date')}><input type="date" className="input" value={f.due_date} onChange={(e) => set({ due_date: e.target.value })} /></Field>}
+      </div>
+      {f.type === 'income' && f.investment_id && f.income_target === 'wallet' && <div className="notice small">💡 {t('target_capital')}? {t('income_target')} ↑</div>}
+
+      <Field label={t('notes')}><textarea className="input" rows={2} value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
+
+      {data.tags.length > 0 && (
+        <Field label={t('tags')}>
+          <div className="chips">
+            {data.tags.map((tg) => {
+              const on = f.tag_ids.includes(tg.id);
+              return <span key={tg.id} className={`chip btnlike ${on ? 'on' : ''}`} onClick={() => set({ tag_ids: on ? f.tag_ids.filter((x) => x !== tg.id) : [...f.tag_ids, tg.id] })}><span className="dot" style={{ background: tg.color || 'var(--accent)' }} />{tg.name}</span>;
+            })}
+          </div>
+        </Field>
+      )}
+
+      <button type="button" className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => setMore(!more)}>{more ? '▾' : '▸'} {t('advanced')}</button>
+      {more && (
+        <div className="col" style={{ gap: 14 }}>
+          <div className="grid g2">
+            <Field label={t('reference_no')}><input className="input" value={f.reference_no} onChange={(e) => set({ reference_no: e.target.value })} /></Field>
+            {canFee && <Field label={`${t('fee')} (${cur})`}><input type="number" className="input" value={f.fee} onChange={(e) => set({ fee: e.target.value })} /></Field>}
+          </div>
+          {canFee && Number(f.fee) > 0 && isDebt && (
+            <Field label={t('fee_mode')}><Seg value={f.fee_mode} onChange={(v) => set({ fee_mode: v })} options={[{ value: 'debt', label: t('fee_debt') }, { value: 'wallet', label: t('fee_wallet') }]} /></Field>
+          )}
+
+          {canFund && needsWallet && (
+            <div className="card flat" style={{ padding: 12 }}>
+              <label className="check"><input type="checkbox" checked={useFunding} onChange={(e) => setUseFunding(e.target.checked)} />{t('funding')}</label>
+              {useFunding && (
+                <div className="col" style={{ marginTop: 10 }}>
+                  <div className="small muted">{t('funding_hint')}</div>
+                  <div className="grid g2">
+                    <Field label={t('funding_wallet')}><WalletSelect value={f.funding_wallet_id} onChange={(v) => set({ funding_wallet_id: v })} exclude={f.wallet_id} /></Field>
+                    <Field label={t('funding_fee')}><input type="number" className="input" value={f.funding_fee} onChange={(e) => set({ funding_fee: e.target.value })} /></Field>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {canSplit && (
+            <div className="card flat" style={{ padding: 12 }}>
+              <label className="check"><input type="checkbox" checked={useSplit} onChange={(e) => { setUseSplit(e.target.checked); if (e.target.checked && !f.splits.length) set({ splits: [{ label: '', category_id: null, wallet_id: null, amount: '' }, { label: '', category_id: null, wallet_id: null, amount: '' }] }); }} />✂ {t('split')}</label>
+              {useSplit && (
+                <div className="col" style={{ marginTop: 10, gap: 8 }}>
+                  <div className="small muted">{t('split_hint')}</div>
+                  {f.splits.map((s, i) => (
+                    <div key={i} className="split-row">
+                      <input className="input" placeholder={t('split_label')} value={s.label || ''} onChange={(e) => { const sp = [...f.splits]; sp[i] = { ...s, label: e.target.value }; set({ splits: sp }); }} />
+                      <CategorySelect kind={f.type === 'income' ? 'income' : 'expense'} value={s.category_id} onChange={(v) => { const sp = [...f.splits]; sp[i] = { ...s, category_id: v }; set({ splits: sp }); }} />
+                      <WalletSelect value={s.wallet_id} emptyLabel={`↺ ${wallet?.name || t('wallet')}`} onChange={(v) => { const sp = [...f.splits]; sp[i] = { ...s, wallet_id: v }; set({ splits: sp }); }} />
+                      <input type="number" className="input" placeholder={t('amount')} value={s.amount} onChange={(e) => { const sp = [...f.splits]; sp[i] = { ...s, amount: e.target.value }; set({ splits: sp }); }} />
+                      <button type="button" className="btn ghost icon" onClick={() => set({ splits: f.splits.filter((_, j) => j !== i) })}>✕</button>
+                    </div>
+                  ))}
+                  <div className="row between">
+                    <button type="button" className="btn sm" onClick={() => set({ splits: [...f.splits, { label: '', category_id: null, wallet_id: null, amount: '' }] })}>+ {t('split_add')}</button>
+                    <span className={`small num ${Math.abs(Number(f.amount || 0) - splitSum) > 0.009 ? 'neg' : 'pos'}`}>{t('split_remaining')}: {money(Number(f.amount || 0) - splitSum, cur)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <Field label={t('attachments')}>
+            <div className="thumbs">
+              {orig?.attachment_list?.map((a) => (
+                <div key={a.id} className="thumb">
+                  {a.mime?.startsWith('image/') ? <img src={`/api/attachments/${a.id}`} alt="" onClick={() => setLightbox(`/api/attachments/${a.id}`)} /> : <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer">📄 {a.name}</a>}
+                  <button type="button" className="x" onClick={() => removeAttachment(a.id)}>✕</button>
+                </div>
+              ))}
+              {uploads.map((u, i) => (
+                <div key={'u' + i} className="thumb">
+                  {u.mime.startsWith('image/') ? <img src={u.data} alt="" onClick={() => setLightbox(u.data)} /> : <span>📄 {u.name}</span>}
+                  <button type="button" className="x" onClick={() => setUploads(uploads.filter((_, j) => j !== i))}>✕</button>
+                </div>
+              ))}
+              <label className="thumb" style={{ cursor: 'pointer', borderStyle: 'dashed' }}>
+                <span>📷<br />{t('add_images')}</span>
+                <input type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => { addFiles([...e.target.files]); e.target.value = ''; }} />
+              </label>
+            </div>
+          </Field>
+        </div>
+      )}
+
+      {editing && orig?.history?.length > 0 && (
+        <div>
+          <button type="button" className="btn ghost sm" onClick={() => setShowHistory(!showHistory)}>🕘 {t('history')} ({orig.history.length})</button>
+          {showHistory && (
+            <div className="col small" style={{ marginTop: 8 }}>
+              {orig.history.map((h) => <div key={h.id} className="row between"><span>{t('a_' + h.action, h.action)}</span><span className="muted">{fdatetime(h.created_at)}</span></div>)}
+            </div>
+          )}
+        </div>
+      )}
+      <Lightbox src={lightbox} onClose={() => setLightbox(null)} />
+    </Modal>
+  );
+}

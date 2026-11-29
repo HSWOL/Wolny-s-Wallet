@@ -8,6 +8,8 @@ import EntityForm from '../components/EntityForm';
 import { fdatetime } from '../util';
 import { startRegistration } from '@simplewebauthn/browser';
 import { bioLabel } from '../components/LockScreen';
+import StatementOptions, { stmtOpts } from '../components/StatementOptions';
+import { sendWhatsApp } from '../share';
 
 const TABS = ['general', 'currencies', 'tags', 'payment_methods', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
 
@@ -37,11 +39,14 @@ function General() {
   const { data, saveSettings, toast } = useApp();
   const s = data.settings;
   const [dupDays, setDupDays] = useState(s.duplicates?.window_days ?? 3);
+  const [inv, setInv] = useState(s.invoice_name || '');
   return (
     <div className="card col" style={{ gap: 16, maxWidth: 640 }}>
       <Field label={t('language')}><Seg value={s.language} onChange={(v) => saveSettings({ language: v })} options={[{ value: 'ar', label: 'العربية' }, { value: 'en', label: 'English' }]} /></Field>
       <Field label={t('theme')}><Seg value={s.theme || 'system'} onChange={(v) => saveSettings({ theme: v })} options={['light', 'dark', 'system'].map((x) => ({ value: x, label: t('th_' + x) }))} /></Field>
       <Field label={t('dup_window')}><div className="row"><input type="number" min="0" className="input" style={{ width: 100 }} value={dupDays} onChange={(e) => setDupDays(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ duplicates: { window_days: Number(dupDays) } }); toast(t('saved')); }}>{t('save')}</button></div></Field>
+      <Field label={t('invoice_name_general')}><div className="row"><input className="input" style={{ flex: 1 }} value={inv} placeholder={t('app_name')} onChange={(e) => setInv(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ invoice_name: inv }); toast(t('saved')); }}>{t('save')}</button></div><div className="tiny muted">{t('invoice_name_hint')}</div></Field>
+      <Field label={t('stmt_defaults')}><StatementOptions value={stmtOpts(s)} onChange={(v) => saveSettings({ statement_options: v })} /></Field>
       <InstallHint />
     </div>
   );
@@ -389,6 +394,15 @@ function GoogleDrive() {
   }, []); // eslint-disable-line
   const put = async (body) => { try { setSt(await api.put('/gdrive', body)); toast(t('saved')); } catch (e) { toastError(e); } };
   const runReport = async () => { setBusy(true); try { const r = await api.post('/gdrive/report'); toast(t('gd_done') + ' ' + r.file); load(); } catch (e) { toastError(e); load(); } finally { setBusy(false); } };
+  const sendReport = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/report/daily.pdf', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(res.status === 423 ? 'locked' : 'HTTP ' + res.status);
+      const file = new File([await res.blob()], `${t('rep_title')}-${new Date().toISOString().slice(0, 10)}.pdf`.replace(/[\\/:*?"<>|\s]+/g, '-'), { type: 'application/pdf' });
+      if ((await sendWhatsApp(file, { text: file.name })) === 'fallback') toast(t('inv_attach_hint'));
+    } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
   const run = async () => { setBusy(true); try { const r = await api.post('/gdrive/run'); toast(t('gd_done') + ' ' + r.file); load(); } catch (e) { toastError(e); load(); } finally { setBusy(false); } };
   if (!st) return null;
   return (
@@ -419,6 +433,7 @@ function GoogleDrive() {
             <div className="row wrap">
               <button className="btn" disabled={busy} onClick={runReport}>☁️ {t('rep_now')}</button>
               <a className="btn ghost" href="/api/report/daily.pdf" target="_blank" rel="noreferrer">👁 {t('rep_preview')}</a>
+              <button className="btn" disabled={busy} onClick={sendReport}>🟢 {t('send_whatsapp')}</button>
             </div>
           </div>
         </>

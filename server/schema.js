@@ -295,6 +295,8 @@ const COLUMNS = [
   ['savings', 'payout_auto', 'TINYINT(1) NOT NULL DEFAULT 0'],
   ['savings', 'payout_target', "VARCHAR(10) DEFAULT 'vault'"],
   ['savings', 'last_payout', 'DATE DEFAULT NULL'],
+  ['people', 'invoice_from', 'VARCHAR(150) DEFAULT NULL'],
+  ['marketers', 'invoice_from', 'VARCHAR(150) DEFAULT NULL'],
 ];
 
 async function migrate() {

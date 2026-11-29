@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { t } from '../i18n';
@@ -6,6 +6,7 @@ import { useApp } from '../store';
 import { money, periodRange, periodLabel, fdate, colorFor, txLink, periodToRange } from '../util';
 import { Empty, Seg, PeriodPicker, MultiSelect, Field, Money, categoryOptions } from '../components/ui';
 import { BarsChart, Donut, LinesChart } from '../components/charts';
+import ShareBar from '../components/ShareBar';
 
 const TABS = ['overview', 'categories', 'investments', 'debts', 'wallets', 'networth', 'tags', 'budgets'];
 const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
@@ -13,6 +14,7 @@ const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 export default function Reports() {
   const { data, maps, version, toastError } = useApp();
   const nav = useNavigate();
+  const docRef = useRef(null);
   const [sp] = useSearchParams();
   const [tab, setTab] = useState(() => TABS.includes(sp.get('tab')) ? sp.get('tab') : 'overview');
   const [period, setPeriod] = useState(() => sp.get('from') ? { period: 'custom', from: sp.get('from'), to: sp.get('to') } : { period: '6m', ...periodRange('6m') });
@@ -43,14 +45,14 @@ export default function Reports() {
 
   const activeF = Object.values(f).filter((v) => v.length).length;
   return (
-    <div className="col" style={{ gap: 16 }}>
+    <div className="col" style={{ gap: 16 }} ref={docRef}>
       <div className="page-head">
-        <h1>📊 {t('reports')}</h1>
+        <h1>📊 {t('reports')}{r && <span className="tiny muted" style={{ marginInlineStart: 8 }}>{fdate(r.from)} → {fdate(r.to)}</span>}</h1>
         <div className="row wrap no-print">
           <button className="btn" onClick={exportXlsx} disabled={!r}>⬇ {t('export_excel')}</button>
-          <button className="btn" onClick={() => window.print()}>🖨 {t('print_pdf')}</button>
         </div>
       </div>
+      <div className="no-print"><ShareBar docRef={docRef} width={1000} fileName={`${t('reports')}-${r?.from || ''}-${r?.to || ''}`} text={r ? `${t('reports')} ${r.from} → ${r.to}\n${t('incomes')}: ${money(r.totals.income)}\n${t('expenses')}: ${money(r.totals.expense)}\n${t('net')}: ${money(r.totals.net)}` : ''} disabled={!r} /></div>
       <div className="card no-print">
         <div className="row wrap between">
           <div className="row wrap"><PeriodPicker value={period} onChange={setPeriod} /><Seg value={group} onChange={setGroup} options={['day', 'week', 'month', 'year'].map((g) => ({ value: g, label: t('g_' + g) }))} /></div>

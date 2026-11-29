@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { api, qs } from '../api';
 import { t } from '../i18n';
 import { useApp, undoToast } from '../store';
-import { money, fdate, todayStr, periodRange } from '../util';
+import { money, fdate, ftime, todayStr, periodRange } from '../util';
 import { Money, Empty, Seg, PeriodPicker } from '../components/ui';
 import EntityForm from '../components/EntityForm';
 import TxList, { txTitle } from '../components/TxList';
 import EntityReport from '../components/EntityReport';
+import ShareBar from '../components/ShareBar';
+import StatementOptions, { stmtOpts } from '../components/StatementOptions';
 
 export function personDelta(tx) {
   const amt = Number(tx.amount) * Number(tx.rate || 1);
@@ -108,60 +110,89 @@ export function PersonDetail() {
 
 export function PersonStatement() {
   const { id } = useParams();
-  const { maps, data, toastError } = useApp();
+  const { maps, data, toastError, saveSettings } = useApp();
   const [period, setPeriod] = useState({ period: 'all', from: '', to: '' });
   const [all, setAll] = useState(null);
+  const [opts, setOpts] = useState(() => stmtOpts(data.settings));
+  const [showOpts, setShowOpts] = useState(false);
+  const docRef = useRef(null);
   useEffect(() => { api.get('/transactions' + qs({ person_id: id, limit: 5000, order: 'asc' })).then((r) => setAll(r.items)).catch(toastError); }, [id]); // eslint-disable-line
   const p = maps.people[id];
   const rows = useMemo(() => {
     if (!all) return null;
     let opening = 0; const out = [];
-    let run = 0;
+    let run = 0, given = 0, got = 0;
     for (const tx of all) {
       const d = personDelta(tx);
       if (period.from && tx.date < period.from) { opening += d; continue; }
       if (period.to && tx.date > period.to) continue;
+      if (Math.abs(d) < 0.0001) continue;
       out.push({ tx, d });
+      if (d > 0) given += d; else got -= d;
     }
     run = opening;
     for (const r of out) { run += r.d; r.run = run; }
-    return { opening, closing: run, out };
+    return { opening, closing: run, out, given, got };
   }, [all, period]);
   if (!p) return <Empty />;
+  const setO = (v) => { setOpts(v); saveSettings({ statement_options: v }); };
+  const owner = (p.invoice_from || '').trim() || (data.settings.invoice_name || '').trim() || t('app_name');
+  const range = period.from ? `${fdate(period.from)} → ${fdate(period.to || todayStr())}` : t('p_all');
+  const due = (v) => (v > 0.004 ? `${t('they_owe')}` : v < -0.004 ? `${t('you_owe')}` : t('settled'));
+  const detailed = opts.mode !== 'summary';
+  const waText = rows ? `${t('statement')} ${owner} → ${p.name}\n${range}\n${t('closing')}: ${money(Math.abs(rows.closing))} (${due(rows.closing)})` : '';
   return (
-    <div className="content" style={{ maxWidth: 900 }}>
-      <div className="row between no-print" style={{ marginBottom: 16 }}>
-        <PeriodPicker value={period} onChange={setPeriod} />
-        <button className="btn primary" onClick={() => window.print()}>🖨 {t('print_pdf')}</button>
-      </div>
-      <div className="card">
-        <div className="row between" style={{ marginBottom: 16 }}>
-          <div><h1>{t('statement')}: {p.name}</h1><div className="muted small">{period.from ? `${fdate(period.from)} → ${fdate(period.to || todayStr())}` : t('p_all')}</div></div>
-          <div style={{ textAlign: 'end' }}><b>{t('app_name')}</b><div className="tiny muted">{t('print_date')}: {fdate(todayStr())}</div></div>
+    <div className="content print-page" style={{ maxWidth: 900 }}>
+      <div className="col no-print" style={{ gap: 12, marginBottom: 16 }}>
+        <div className="row between wrap" style={{ gap: 10 }}>
+          <PeriodPicker value={period} onChange={setPeriod} />
+          <button type="button" className="btn" onClick={() => setShowOpts(!showOpts)}>⚙️ {t('stmt_contents')}</button>
         </div>
-        {!rows ? <Empty text={t('loading')} /> : (
-          <>
-            <table className="tbl">
-              <thead><tr><th>{t('date')}</th><th>{t('details')}</th><th>{t('reference_no')}</th><th>{t('debit_owed')}</th><th>{t('credit_owed')}</th><th>{t('running_balance')}</th></tr></thead>
-              <tbody>
-                <tr><td colSpan={5}><b>{t('opening')}</b></td><td className="num"><b>{money(rows.opening)}</b></td></tr>
-                {rows.out.map(({ tx, d, run }) => (
-                  <tr key={tx.id}>
-                    <td className="nowrap">{fdate(tx.date)}</td>
-                    <td>{txTitle(tx, maps)}{tx.notes ? <div className="tiny muted">{tx.notes}</div> : null}{tx.splits?.length ? <div className="tiny muted">{tx.splits.map((s) => `${s.label || maps.categories[s.category_id]?.name || ''}: ${money(s.amount, false)}`).join(' · ')}</div> : null}</td>
-                    <td className="small num">{tx.reference_no || ''}</td>
-                    <td className="num pos">{d > 0 ? money(d, false) : ''}</td>
-                    <td className="num neg">{d < 0 ? money(-d, false) : ''}</td>
-                    <td className="num">{money(run, false)}</td>
-                  </tr>
-                ))}
-                <tr><td colSpan={5}><b>{t('closing')}</b></td><td className="num"><b>{money(rows.closing)}</b></td></tr>
-              </tbody>
-            </table>
-            <div style={{ marginTop: 16 }}><BalanceLabel v={rows.closing} /></div>
-          </>
-        )}
+        {showOpts && <div className="card"><StatementOptions value={opts} onChange={setO} /></div>}
+        <ShareBar docRef={docRef} fileName={`${t('statement')}-${p.name}-${todayStr()}`} phone={p.phone} text={waText} disabled={!rows} />
       </div>
+      {!rows ? <Empty text={t('loading')} /> : (
+        <div className="inv-scroll">
+          <div className="invoice" ref={docRef} dir={document.dir}>
+            <div className="inv-head">
+              <div><div className="inv-title">{t('statement')}</div><div className="inv-muted">{range}</div></div>
+              <div style={{ textAlign: 'end' }}><div className="inv-owner">{owner}</div><div className="inv-muted">{t('print_date')}: {fdate(todayStr())}</div></div>
+            </div>
+            <div className="inv-party">
+              <div><div className="inv-muted">{t('inv_to')}</div><b>{p.name}</b>{opts.phone && p.phone && <div className="inv-muted" dir="ltr">{p.phone}</div>}</div>
+              <div style={{ textAlign: 'end' }}><div className="inv-muted">{t('stmt_count')}</div><b className="num">{rows.out.length}</b></div>
+            </div>
+            {detailed && (
+              <table className="inv-tbl">
+                <thead><tr><th>{t('date')}</th><th>{t('details')}</th>{opts.reference && <th>{t('reference_no')}</th>}<th style={{ textAlign: 'end' }}>{t('debit_owed')}</th><th style={{ textAlign: 'end' }}>{t('credit_owed')}</th>{opts.running && <th style={{ textAlign: 'end' }}>{t('running_balance')}</th>}</tr></thead>
+                <tbody>
+                  <tr><td colSpan={2 + (opts.reference ? 1 : 0) + 2}><b>{t('opening')}</b></td>{opts.running && <td style={{ textAlign: 'end' }} className="num"><b>{money(rows.opening, false)}</b></td>}</tr>
+                  {rows.out.map(({ tx, d, run }) => (
+                    <tr key={tx.id}>
+                      <td className="inv-nowrap">{fdate(tx.date)}{opts.time && tx.time && <div className="inv-muted">{ftime(tx.time)}</div>}</td>
+                      <td>{txTitle(tx, maps)}
+                        {opts.category && tx.category_id && maps.categories[tx.category_id] && <div className="inv-muted">{maps.categories[tx.category_id].name}</div>}
+                        {opts.notes && tx.notes && <div className="inv-muted">{tx.notes}</div>}
+                        {opts.splits && tx.splits?.length > 0 && <div className="inv-splits">{tx.splits.map((s) => <div key={s.id} className="inv-split"><span>•{'\u00a0'}{s.label || maps.categories[s.category_id]?.name || t('split')}</span><span className="num">{money(Number(s.amount), false)}</span></div>)}</div>}
+                      </td>
+                      {opts.reference && <td className="inv-muted num">{tx.reference_no || ''}</td>}
+                      <td style={{ textAlign: 'end' }} className="num inv-pos">{d > 0 ? money(d, false) : ''}</td>
+                      <td style={{ textAlign: 'end' }} className="num inv-neg">{d < 0 ? money(-d, false) : ''}</td>
+                      {opts.running && <td style={{ textAlign: 'end' }} className="num">{money(run, false)}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div className="inv-sum">
+              <div><span>{t('opening')}</span><span><b className="num">{money(Math.abs(rows.opening))}</b><small>{due(rows.opening)}</small></span></div>
+              <div><span>{t('debit_owed')}</span><span className="num inv-pos">{money(rows.given)}</span></div>
+              <div><span>{t('credit_owed')}</span><span className="num inv-neg">{money(rows.got)}</span></div>
+              <div className="inv-grand"><span>{t('closing')}</span><span><b className="num">{money(Math.abs(rows.closing))}</b><small>{due(rows.closing)}</small></span></div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

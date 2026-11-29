@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { useApp } from '../store';
 import { money, fdate, ftime } from '../util';
 import { Modal, Empty } from './ui';
+import { nodeToFile, downloadFile, sendWhatsApp } from '../share';
 
 // Effect of a transaction on the balance with its person (> 0: they owe me more).
 export function personDelta(tx) {
@@ -21,20 +22,12 @@ export function personDelta(tx) {
 const chrono = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.time || '') < (b.time || '') ? -1 : (a.time || '') > (b.time || '') ? 1 : a.id - b.id);
 const r2 = (v) => Math.round(v * 100) / 100;
 
-function waPhone(p) {
-  let d = String(p || '').replace(/\D/g, '');
-  if (!d) return '';
-  if (d.startsWith('00')) d = d.slice(2);
-  if (d.startsWith('01') && d.length === 11) d = '2' + d; // Egyptian mobile
-  return d;
-}
-
 export default function InvoiceModal({ personId, ids, onClose }) {
   const { data, maps, saveSettings, toast, toastError } = useApp();
   const [txs, setTxs] = useState(null);
   const [all, setAll] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [from, setFrom] = useState(data.settings.invoice_name || '');
+  const [from, setFrom] = useState(maps.people[personId]?.invoice_from || data.settings.invoice_name || '');
   const [note, setNote] = useState('');
   const ref = useRef(null);
   const person = maps.people[personId];
@@ -62,65 +55,22 @@ export default function InvoiceModal({ personId, ids, onClose }) {
     return d >= 0 ? t('inv_paid_to') : t('inv_received_from');
   };
 
-  const render = async () => {
-    const { toPng } = await import('html-to-image');
-    // render an off-screen copy at a fixed document width, so phones get the same invoice as desktop
-    const holder = document.createElement('div');
-    holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;';
-    const clone = ref.current.cloneNode(true);
-    clone.style.cssText = 'width:760px;max-width:none;padding:28px;font-size:14px;margin:0;';
-    holder.appendChild(clone);
-    document.body.appendChild(holder);
-    try {
-      await new Promise((r) => requestAnimationFrame(r));
-      return await toPng(clone, { pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true, width: 760, height: clone.scrollHeight });
-    } finally { holder.remove(); }
-  };
-  const fileName = `${t('invoice')}-${person.name}-${last?.date || ''}`.replace(/[\\/:*?"<>|\s]+/g, '-');
-  const toFile = async (kind) => {
-    const png = await render();
-    if (kind === 'png') {
-      const blob = await (await fetch(png)).blob();
-      return new File([blob], fileName + '.png', { type: 'image/png' });
-    }
-    const { jsPDF } = await import('jspdf');
-    const img = new Image(); img.src = png; await img.decode();
-    const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
-    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
-    const m = 24, w = pw - m * 2, h = (img.height * w) / img.width;
-    let y = 0;
-    while (y < h) {
-      if (y > 0) pdf.addPage();
-      pdf.addImage(png, 'PNG', m, m - y, w, h);
-      y += ph - m * 2;
-    }
-    return new File([pdf.output('blob')], fileName + '.pdf', { type: 'application/pdf' });
-  };
-  const download = (file) => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = file.name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  };
+  const fileName = `${t('invoice')}-${person.name}-${last?.date || ''}`;
+  const toFile = (kind) => nodeToFile(ref.current, kind, fileName);
+  const download = downloadFile;
   const summaryText = () => `${t('invoice')} ${owner} → ${person.name}\n${t('inv_total')}: ${money(Math.abs(total))}\n${t('inv_balance_now')}: ${money(Math.abs(afterLast))} (${dueText(afterLast)})`;
 
   const share = async (kind) => {
     setBusy(true);
     try {
-      if (from !== (data.settings.invoice_name || '')) saveSettings({ invoice_name: from });
+      if (!person.invoice_from && from !== (data.settings.invoice_name || '')) saveSettings({ invoice_name: from });
       const file = await toFile(kind);
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: file.name, text: summaryText() });
-      } else {
-        download(file);
-        const ph = waPhone(person.phone);
-        window.open(`https://wa.me/${ph}?text=${encodeURIComponent(summaryText())}`, '_blank', 'noopener');
-        toast(t('inv_attach_hint'));
-      }
+      if ((await sendWhatsApp(file, { phone: person.phone, text: summaryText() })) === 'fallback') toast(t('inv_attach_hint'));
     } catch (e) { if (e?.name !== 'AbortError') toastError(e); } finally { setBusy(false); }
   };
   const save = async (kind) => {
     setBusy(true);
-    try { if (from !== (data.settings.invoice_name || '')) saveSettings({ invoice_name: from }); download(await toFile(kind)); } catch (e) { toastError(e); } finally { setBusy(false); }
+    try { if (!person.invoice_from && from !== (data.settings.invoice_name || '')) saveSettings({ invoice_name: from }); download(await toFile(kind)); } catch (e) { toastError(e); } finally { setBusy(false); }
   };
 
   const amt = (v) => <span className={`num ${v > 0 ? 'inv-pos' : v < 0 ? 'inv-neg' : ''}`}>{v > 0 ? '+' : v < 0 ? '−' : ''}{money(Math.abs(v))}</span>;
@@ -169,7 +119,7 @@ export default function InvoiceModal({ personId, ids, onClose }) {
                           {x.reference_no && <div className="inv-muted"># {x.reference_no}</div>}
                           {x.splits?.length > 0 && (
                             <div className="inv-splits">{x.splits.map((s) => (
-                              <div key={s.id} className="inv-split"><span>• {s.label || maps.categories[s.category_id]?.name || t('split')}{s.wallet_id && maps.wallets[s.wallet_id] ? ` (${maps.wallets[s.wallet_id].name})` : ''}</span><span className="num">{money(Number(s.amount))}</span></div>
+                              <div key={s.id} className="inv-split"><span>•{'\u00a0'}{s.label || maps.categories[s.category_id]?.name || t('split')}{s.wallet_id && maps.wallets[s.wallet_id] ? ` (${maps.wallets[s.wallet_id].name})` : ''}</span><span className="num">{money(Number(s.amount))}</span></div>
                             ))}</div>
                           )}
                         </td>

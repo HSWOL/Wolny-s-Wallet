@@ -49,7 +49,7 @@ h1 { font-size: 1.45rem; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem; }
 .badge { margin-inline-start: auto; background: var(--neg); color: #fff; border-radius: 999px; font-size: .7rem; padding: 1px 7px; font-weight: 700; }
 .badge.soft { background: var(--warn-soft); color: var(--warn); }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--border); }
+.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); display: flex; align-items: center; gap: 10px; padding: calc(12px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 12px calc(22px + env(safe-area-inset-left)); border-bottom: 1px solid var(--border); }
 .topbar .search { flex: 1; max-width: 560px; }
 .content { padding: 22px; max-width: 1280px; width: 100%; margin: 0 auto; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
@@ -353,3 +353,24 @@ html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 999
 .offline-bar.sync { background: var(--info-soft); color: var(--info); }
 .bulk-row { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .lp { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* notch / status bar: nothing full-screen starts under it */
+.print-page { padding-top: calc(16px + env(safe-area-inset-top)); padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.login-wrap, .lock-wrap { padding-top: calc(20px + env(safe-area-inset-top)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+.toast-wrap { padding-bottom: env(safe-area-inset-bottom); }
+.offline-bar { margin-top: calc(8px + 0px); }
+@media print { .print-page { padding: 0; } }
+
+/* exported documents are always rendered in light colours */
+.doc-light {
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #f8fafc; --border: #e3e8ee; --text: #0f172a; --muted: #64748b;
+  --accent: #0f766e; --accent-2: #14b8a6; --accent-soft: #ccfbf1; --on-accent: #fff;
+  --pos: #059669; --neg: #dc2626; --warn: #d97706; --info: #2563eb;
+  --pos-soft: #d1fae5; --neg-soft: #fee2e2; --warn-soft: #fef3c7; --info-soft: #dbeafe;
+  color-scheme: light; color: var(--text);
+}
+.doc-light .no-print { display: none !important; }
+.doc-light .num { filter: none !important; }
+.share-bar .btn { white-space: nowrap; }
+.inv-title, .inv-head .inv-muted, .inv-party .inv-muted, .inv-party b { white-space: nowrap; }
+.inv-split > span:first-child { min-width: 0; }

@@ -223,7 +223,10 @@ function investmentStats(ctx, { from = null, to = null } = {}) {
   for (const i of ctx.investments) {
     const s = out[i.id];
     const v = latestValuation(ctx, i.id, to);
-    s.current_value = v ? n(v.value) * rateOf(ctx.settings, i.currency) : s.capital;
+    // capital added or withdrawn after the last valuation moves the current value with it
+    let after = 0;
+    if (v) for (const t of ctx.txs) if (t.investment_id === i.id && t.date > v.date && (!to || t.date <= to)) after += effects(t).capital;
+    s.current_value = v ? n(v.value) * rateOf(ctx.settings, i.currency) + after : s.capital;
     s.valuation_date = v ? v.date : null;
     s.unrealized = s.current_value - s.capital;
     s.profit_total = s.income_total - s.expense_total;

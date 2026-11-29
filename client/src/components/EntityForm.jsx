@@ -53,6 +53,7 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
 
   const text = (k, label, type = 'text') => <Field label={label}><input type={type} className="input" value={f[k] ?? ''} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
   const color = (k = 'color') => <Field label={t('color')}><input type="color" className="input" style={{ height: 40, padding: 4 }} value={f[k] || '#0f766e'} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
+  const fromField = <Field label={t('invoice_from_custom')}><input className="input" value={f.invoice_from ?? ''} placeholder={data.settings.invoice_name || t('app_name')} onChange={(e) => set({ invoice_from: e.target.value })} /><div className="tiny muted">{t('invoice_from_hint')}</div></Field>;
   const notes = <Field label={t('notes')}><textarea className="input" value={f.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} /></Field>;
   const curSel = <Field label={t('currency')}><select className="input" value={f.currency} onChange={(e) => set({ currency: e.target.value })}>{currencies.map((c) => <option key={c}>{c}</option>)}</select></Field>;
 
@@ -66,14 +67,14 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   if (entity === 'people') body = (<>
     <div className="grid g2">{text('name', t('name'))}
       <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}><option value="person">{t('k_person')}</option><option value="company">{t('k_company')}</option></select></Field>
-      {text('phone', t('phone'), 'tel')}{text('email', t('email'), 'email')}</div>{notes}</>);
+      {text('phone', t('phone'), 'tel')}{text('email', t('email'), 'email')}</div>{fromField}{notes}</>);
   if (entity === 'categories') body = (<>
     <div className="grid g2">{text('name', t('name'))}
       <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}><option value="expense">{t('kind_expense')}</option><option value="income">{t('kind_income')}</option><option value="both">{t('kind_both')}</option></select></Field>
       <Field label={t('parent')}><EntitySelect items={data.categories.filter((c) => !c.parent_id && c.id !== item?.id)} value={f.parent_id} onChange={(v) => set({ parent_id: v })} emptyLabel={t('none')} /></Field>
       {text('monthly_budget', t('monthly_budget'), 'number')}{color()}</div>{notes}</>);
   if (entity === 'marketers') body = (<>
-    <div className="grid g2">{text('name', t('name'))}{text('phone', t('phone'), 'tel')}</div>
+    <div className="grid g2">{text('name', t('name'))}{text('phone', t('phone'), 'tel')}</div>{fromField}
     <label className="check"><input type="checkbox" checked={!!f.active} onChange={(e) => set({ active: e.target.checked })} />{t('active')}</label>{notes}</>);
   if (entity === 'payment_methods') body = (<>
     {text('name', t('name'))}

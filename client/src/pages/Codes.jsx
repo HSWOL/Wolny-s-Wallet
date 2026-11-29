@@ -6,6 +6,8 @@ import { useApp, undoToast } from '../store';
 import { money, fdate, todayStr, fileToDataUrl, periodRange } from '../util';
 import { Empty, Seg, Modal, Field, WalletSelect, PeriodPicker, MultiSelect, EntitySelect } from '../components/ui';
 import { BarsChart } from '../components/charts';
+import ShareBar from '../components/ShareBar';
+import StatementOptions, { stmtOpts } from '../components/StatementOptions';
 
 // A "slot" is the code the employee sent; replacements live in the same slot and count once.
 export function buildSlots(rows) {
@@ -280,8 +282,11 @@ export default function Codes() {
 // Printable statement for one marketer: every code slot, its replacements, payments and commission.
 export function MarketerStatement() {
   const { id } = useParams();
-  const { data, toastError } = useApp();
+  const { data, toastError, saveSettings } = useApp();
   const cs = data.settings.codes || {};
+  const [opts, setOpts] = useState(() => stmtOpts(data.settings));
+  const [showOpts, setShowOpts] = useState(false);
+  const docRef = useRef(null);
   const m = (data.marketers || []).find((x) => String(x.id) === String(id));
   const sp = new URLSearchParams(window.location.search);
   const [period, setPeriod] = useState(sp.get('from') ? { period: 'custom', from: sp.get('from'), to: sp.get('to') || '' } : { period: 'all', from: '', to: '' });
@@ -298,47 +303,59 @@ export function MarketerStatement() {
     else if (s.state === 'needs_replacement') sum.needs++;
     else sum.cancelled++;
   }
-  const stateCls = { paid: 'pos', pending: '', needs_replacement: 'warn', cancelled: 'muted' };
+  const stateCls = { paid: 'inv-pos', pending: '', needs_replacement: 'inv-neg', cancelled: 'inv-muted' };
+  const owner = (m.invoice_from || '').trim() || (data.settings.invoice_name || '').trim() || t('app_name');
+  const range = period.from ? `${fdate(period.from)} → ${fdate(period.to || todayStr())}` : t('p_all');
+  const detailed = opts.mode !== 'summary';
+  const setO = (v) => { setOpts(v); saveSettings({ statement_options: v }); };
+  const waText = `${t('statement')} ${owner} → ${m.name}\n${range}\n${t('paid_amount')}: ${money(sum.paid_amount)}\n${t('commission')}: ${money(sum.commission)}`;
   return (
-    <div className="content" style={{ maxWidth: 900 }}>
-      <div className="row between no-print" style={{ marginBottom: 16 }}>
-        <PeriodPicker value={period} onChange={setPeriod} />
-        <button className="btn primary" onClick={() => window.print()}>🖨 {t('print_pdf')}</button>
-      </div>
-      <div className="card">
-        <div className="row between" style={{ marginBottom: 16 }}>
-          <div><h1>{t('statement')}: {m.name}</h1><div className="muted small">{t('marketer')}{m.phone ? ` · ${m.phone}` : ''} · {period.from ? `${fdate(period.from)} → ${fdate(period.to || todayStr())}` : t('p_all')}</div></div>
-          <div style={{ textAlign: 'end' }}><b>{data.settings.invoice_name || t('app_name')}</b><div className="tiny muted">{t('print_date')}: {fdate(todayStr())}</div></div>
+    <div className="content print-page" style={{ maxWidth: 900 }}>
+      <div className="col no-print" style={{ gap: 12, marginBottom: 16 }}>
+        <div className="row between wrap" style={{ gap: 10 }}>
+          <PeriodPicker value={period} onChange={setPeriod} />
+          <button type="button" className="btn" onClick={() => setShowOpts(!showOpts)}>⚙️ {t('stmt_contents')}</button>
         </div>
-        {!rows ? <Empty text={t('loading')} /> : (
-          <>
-            <div className="kpi-row" style={{ marginBottom: 14 }}>
-              <div className="stat"><span className="label">{t('slots')}</span><span className="value num">{sum.slots}</span></div>
-              <div className="stat"><span className="label">{t('paid')}</span><span className="value num pos">{sum.paid}</span></div>
-              <div className="stat"><span className="label">{t('pending')}</span><span className="value num">{sum.pending}</span></div>
-              <div className="stat"><span className="label">{t('needs_replacement')}</span><span className="value num">{sum.needs}</span></div>
-              <div className="stat"><span className="label">{t('paid_amount')}</span><span className="value num">{money(sum.paid_amount)}</span></div>
-              <div className="stat"><span className="label">{t('commission')}</span><span className="value num pos">{money(sum.commission)}</span></div>
-            </div>
-            <table className="tbl">
-              <thead><tr><th>#</th><th>{t('code')}</th><th>{t('date')}</th><th>{t('amount')}</th><th>{t('status')}</th><th>{t('commission')}</th></tr></thead>
-              <tbody>
-                {slots.map((s, i) => (
-                  <tr key={s.id}>
-                    <td className="muted">{i + 1}</td>
-                    <td><b className="num" dir="ltr">{s.active.code}</b>{s.chain.length > 1 && <div className="tiny muted">{t('replacements')}: <span dir="ltr">{s.chain.slice(0, -1).map((c) => c.code).join(' → ')}</span></div>}{s.active.notes && <div className="tiny muted">{s.active.notes}</div>}</td>
-                    <td className="nowrap small">{fdate(s.created)}{s.active.paid_at && <div className="tiny muted">{t('paid')}: {fdate(String(s.active.paid_at).slice(0, 10))}</div>}</td>
-                    <td className="num">{money(Number(s.active.amount))}</td>
-                    <td className={`small ${stateCls[s.state] || ''}`}>{t(s.state)}</td>
-                    <td className="num pos">{s.state === 'paid' ? money((Number(s.active.amount) * pctOf(s.active)) / 100) : ''}</td>
-                  </tr>
-                ))}
-                <tr><td colSpan={3}><b>{t('total')}</b></td><td className="num"><b>{money(sum.paid_amount + sum.pending_amount)}</b></td><td></td><td className="num pos"><b>{money(sum.commission)}</b></td></tr>
-              </tbody>
-            </table>
-          </>
-        )}
+        {showOpts && <div className="card"><StatementOptions value={opts} onChange={setO} /></div>}
+        <ShareBar docRef={docRef} fileName={`${t('statement')}-${m.name}-${todayStr()}`} phone={m.phone} text={waText} disabled={!rows} />
       </div>
+      {!rows ? <Empty text={t('loading')} /> : (
+        <div className="inv-scroll">
+          <div className="invoice" ref={docRef} dir={document.dir}>
+            <div className="inv-head">
+              <div><div className="inv-title">{t('statement')}</div><div className="inv-muted">{range}</div></div>
+              <div style={{ textAlign: 'end' }}><div className="inv-owner">{owner}</div><div className="inv-muted">{t('print_date')}: {fdate(todayStr())}</div></div>
+            </div>
+            <div className="inv-party">
+              <div><div className="inv-muted">{t('marketer')}</div><b>{m.name}</b>{opts.phone && m.phone && <div className="inv-muted" dir="ltr">{m.phone}</div>}</div>
+              <div style={{ textAlign: 'end' }}><div className="inv-muted">{t('slots')}</div><b className="num">{sum.slots}</b></div>
+            </div>
+            {detailed && (
+              <table className="inv-tbl">
+                <thead><tr><th>#</th><th>{t('code')}</th><th>{t('date')}</th><th style={{ textAlign: 'end' }}>{t('amount')}</th><th>{t('status')}</th><th style={{ textAlign: 'end' }}>{t('commission')}</th></tr></thead>
+                <tbody>
+                  {slots.map((s, i) => (
+                    <tr key={s.id}>
+                      <td className="inv-muted">{i + 1}</td>
+                      <td><b className="num" dir="ltr">{s.active.code}</b>{s.chain.length > 1 && <div className="inv-muted">{t('replacements')}: <span dir="ltr">{s.chain.slice(0, -1).map((c) => c.code).join(' → ')}</span></div>}{opts.notes && s.active.notes && <div className="inv-muted">{s.active.notes}</div>}</td>
+                      <td className="inv-nowrap">{fdate(s.created)}{s.active.paid_at && <div className="inv-muted">{t('paid')}: {fdate(String(s.active.paid_at).slice(0, 10))}</div>}</td>
+                      <td style={{ textAlign: 'end' }} className="num">{money(Number(s.active.amount), false)}</td>
+                      <td className={stateCls[s.state] || ''}>{t(s.state)}</td>
+                      <td style={{ textAlign: 'end' }} className="num inv-pos">{s.state === 'paid' ? money((Number(s.active.amount) * pctOf(s.active)) / 100, false) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div className="inv-sum">
+              <div><span>{t('paid')} ({sum.paid})</span><span className="num inv-pos">{money(sum.paid_amount)}</span></div>
+              <div><span>{t('pending')} ({sum.pending})</span><span className="num">{money(sum.pending_amount)}</span></div>
+              {sum.needs > 0 && <div><span>{t('needs_replacement')}</span><span className="num">{sum.needs}</span></div>}
+              <div className="inv-grand"><span>{t('commission')}</span><span className="num">{money(sum.commission)}</span></div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

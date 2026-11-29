@@ -39,7 +39,7 @@ async function publicSettings() {
   return s;
 }
 r.put('/settings', wrap(async (req, res) => {
-  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites'];
+  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options'];
   for (const [k, v] of Object.entries(req.body || {})) {
     if (!allowed.includes(k)) continue;
     await q('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, JSON.stringify(v)]);
@@ -90,13 +90,13 @@ r.get('/bootstrap', wrap(async (req, res) => {
 // ---------- generic CRUD ----------
 const ENTITIES = {
   wallets: ['name', 'type', 'currency', 'opening_balance', 'color', 'low_balance', 'archived', 'notes', 'sort'],
-  people: ['name', 'kind', 'phone', 'email', 'notes'],
+  people: ['name', 'kind', 'phone', 'email', 'notes', 'invoice_from'],
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
   savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'payout', 'start_date', 'payout_wallet_id', 'payout_auto', 'payout_target', 'color', 'notes', 'archived'],
   goals: ['name', 'target', 'saved', 'wallet_id', 'savings_id', 'deadline', 'notes'],
-  marketers: ['name', 'phone', 'active', 'notes'],
+  marketers: ['name', 'phone', 'active', 'notes', 'invoice_from'],
   payment_methods: ['name', 'active', 'sort'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
 };
@@ -817,7 +817,9 @@ async function runPayouts() {
     if (!step) continue;
     // no start date: count from the first deposit
     const firstIn = ctx.txs.filter((t) => t.savings_id === sv.id && t.type === 'save_in').map((t) => String(t.date).slice(0, 10)).sort()[0];
-    const start = String(sv.start_date || firstIn || sv.created_at).slice(0, 10);
+    // a deposit dated before the start date means the money started earning then
+    const sd = sv.start_date ? String(sv.start_date).slice(0, 10) : null;
+    const start = String((sd && firstIn && firstIn < sd ? firstIn : sd) || firstIn || sv.created_at).slice(0, 10);
     // never paid yet: catch up from the start date (a certificate added late gets its past returns)
     const last = sv.last_payout ? String(sv.last_payout).slice(0, 10) : start;
     const end = sv.maturity_date && String(sv.maturity_date).slice(0, 10) < today ? String(sv.maturity_date).slice(0, 10) : today;
@@ -843,9 +845,16 @@ async function runPayouts() {
       if (d > end) break;
       if (d <= last) continue;
       if (group && group.month !== d.slice(0, 7)) await flush();
-      const st = L.savingsStats(ctx, { asOf: d })[sv.id];
-      const base = Number(st?.value || 0) + (toVault && group ? group.amount : 0);
-      const amount = (base * Number(sv.rate_pct)) / 100 / PAY_PER_YEAR[sv.payout];
+      // each day earns on the balance it held at the end of the day before, so money added
+      // in the middle of a period only earns for the days it was there
+      const prev = k === 1 ? start : payDate(start, k - 1, step);
+      const days = Math.max(1, Math.round((Date.parse(d) - Date.parse(prev)) / 86400000));
+      let amount = 0;
+      for (let i = 0; i < days; i++) {
+        const day = new Date(Date.parse(prev) + i * 86400000).toISOString().slice(0, 10);
+        const bal = Number(L.savingsStats(ctx, { asOf: day })[sv.id]?.value || 0) + (toVault && group && sv.payout === 'daily' ? group.amount : 0);
+        amount += (bal * Number(sv.rate_pct)) / 100 / PAY_PER_YEAR[sv.payout] / days;
+      }
       group ||= { month: d.slice(0, 7), amount: 0, count: 0 };
       group.amount += amount; group.count++; group.to = d;
       lastDone = d;

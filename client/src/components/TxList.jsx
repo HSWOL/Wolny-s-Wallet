@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, qs } from '../api';
 import { t } from '../i18n';
 import { useApp } from '../store';
-import { fdate, money, periodRange } from '../util';
+import { fdate, ftime, money, periodRange } from '../util';
 import { MultiSelect, PeriodPicker, categoryOptions, typeClass, typeIcon, Empty, Field } from './ui';
 
 const TYPES = ['expense', 'income', 'transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'invest_out'];
@@ -40,7 +40,7 @@ export function TxRow({ tx, walletId, onClick }) {
       <div className="grow">
         <div className="main-line">{txTitle(tx, maps)}</div>
         <div className="meta">
-          <span>{fdate(tx.date)}</span>
+          <span>{fdate(tx.date)}{tx.time && <span> · {ftime(tx.time)}</span>}</span>
           {w && tx.type !== 'transfer' && <span>· {w.name}</span>}
           {tx.funding_wallet_id && <span>· ⇄ {maps.wallets[tx.funding_wallet_id]?.name}</span>}
           {tx.payment_method_id && maps.payment_methods?.[tx.payment_method_id] && <span className="chip">💳 {maps.payment_methods[tx.payment_method_id].name}</span>}
@@ -123,6 +123,7 @@ export function FilterPanel({ f, set, lock = {} }) {
 export async function exportTxs(items, maps, format, filename = 'transactions') {
   const rows = items.map((x) => ({
     [t('date')]: x.date,
+    [t('time')]: x.time ? String(x.time).slice(0, 5) : '',
     [t('type')]: t('t_' + x.type),
     [t('amount')]: Number(x.amount),
     [t('currency')]: x.currency,

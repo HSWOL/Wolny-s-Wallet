@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
 import { useApp } from '../store';
-import { fileToDataUrl, fdatetime, money, todayStr } from '../util';
+import { fileToDataUrl, fdatetime, money, todayStr, nowTimeStr } from '../util';
 import { Modal, Field, Seg, CategorySelect, EntitySelect, WalletSelect, Lightbox } from './ui';
 
 const MAIN = ['expense', 'income', 'transfer'];
@@ -13,7 +13,7 @@ const SEND = ['expense', 'transfer', 'lend', 'repay_out', 'invest_in'];
 const blank = () => ({
   type: 'expense', amount: '', date: todayStr(), wallet_id: null, to_wallet_id: null, to_amount: '', person_id: null, category_id: null,
   investment_id: null, income_target: 'wallet', fee: '', fee_mode: 'debt', funding_wallet_id: null, funding_fee: '', reference_no: '', notes: '',
-  due_date: '', tag_ids: [], splits: [], recurring_id: null, payment_method_id: null,
+  due_date: '', tag_ids: [], splits: [], recurring_id: null, payment_method_id: null, time: nowTimeStr(),
 });
 
 export default function TxForm() {
@@ -110,12 +110,20 @@ export default function TxForm() {
         { value: 'expense', label: t('t_expense') }, { value: 'income', label: t('t_income') }, { value: 'transfer', label: t('ts_transfer') },
         { value: 'debt', label: t('r_debts') }, { value: 'inv', label: t('investment') },
       ]} />
-      {isDebt && <Seg value={f.type} onChange={(type) => set({ type })} options={DEBT.map((x) => ({ value: x, label: t('t_' + x) }))} />}
+      {isDebt && <>
+        <Seg value={['lend', 'repay_out'].includes(f.type) ? 'lend' : 'borrow'} onChange={(type) => set({ type })} options={[{ value: 'lend', label: '↑ ' + t('d_out') }, { value: 'borrow', label: '↓ ' + t('d_in') }]} />
+        <div className="small muted">{['lend', 'repay_out'].includes(f.type) ? t('d_out_hint') : t('d_in_hint')}</div>
+      </>}
       {isInv && <Seg value={f.type} onChange={(type) => set({ type })} options={INV.map((x) => ({ value: x, label: t('t_' + x) }))} />}
 
       <div className="grid g2">
         <Field label={`${t('amount')} (${cur})`}><input type="number" inputMode="decimal" step="0.01" className="input" style={{ fontSize: '1.2rem', fontWeight: 600 }} value={f.amount} onChange={(e) => set({ amount: e.target.value })} autoFocus={!editing} /></Field>
-        <Field label={t('date')}><input type="date" className="input" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+        <Field label={t('date_time')}>
+          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+            <input type="date" className="input grow" style={{ minWidth: 0 }} value={f.date} onChange={(e) => set({ date: e.target.value })} />
+            <input type="time" className="input" style={{ width: 'auto', minWidth: 0, flex: '0 0 auto' }} value={f.time || ''} onChange={(e) => set({ time: e.target.value })} />
+          </div>
+        </Field>
       </div>
 
       {f.type === 'income' && (

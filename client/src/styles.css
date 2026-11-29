@@ -192,3 +192,28 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 
 .card.stat.on { outline: 2px solid var(--accent); outline-offset: -2px; }
 .card.stat.clickable:hover { border-color: var(--accent); }
+
+/* mobile: no auto-zoom on focus (iOS zooms inputs under 16px), no sideways drift */
+html, body { overflow-x: clip; max-width: 100%; }
+.main { overflow-x: clip; }
+body { touch-action: manipulation; overscroll-behavior-x: none; }
+@media (max-width: 900px) {
+  input, select, textarea, .input { font-size: 16px !important; }
+  .topbar { backdrop-filter: none; background: var(--bg); }
+  .main-line, .meta { overflow-wrap: anywhere; }
+}
+
+/* category picker */
+.cat-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; cursor: pointer; overflow: hidden; white-space: nowrap; }
+.cat-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.cat-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.cat-none { align-self: flex-start; border: 1px dashed var(--border); background: transparent; border-radius: 999px; padding: 6px 14px; cursor: pointer; color: var(--muted); }
+.cat-none.on { border-color: var(--accent); color: var(--accent); }
+.cat-group { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); }
+.cat-parent { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 0; background: color-mix(in srgb, var(--c) 9%, var(--surface)); cursor: pointer; font-weight: 700; font-size: 1rem; text-align: start; }
+.cat-parent.on { background: color-mix(in srgb, var(--c) 22%, var(--surface)); }
+.cat-swatch { width: 12px; height: 12px; border-radius: 4px; background: var(--c); flex-shrink: 0; }
+.cat-kids { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
+.cat-kid { border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 6px 14px; cursor: pointer; font-size: .9rem; }
+.cat-kid:hover { border-color: var(--c); }
+.cat-kid.on { background: var(--c); border-color: var(--c); color: #fff; font-weight: 600; }

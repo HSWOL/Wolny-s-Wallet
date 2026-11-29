@@ -3,13 +3,24 @@ import { t } from '../i18n';
 import { money, PERIODS, periodRange, curLabel } from '../util';
 import { useApp } from '../store';
 
+const modalStack = [];
 export function Modal({ title, onClose, children, footer, wide }) {
+  const id = useRef(Symbol('modal'));
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const h = (e) => e.key === 'Escape' && onClose && onClose();
+    const me = id.current;
+    modalStack.push(me);
+    // only the top-most modal reacts to Escape, and the page stays locked while any modal is open
+    const h = (e) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === me && closeRef.current) { e.stopImmediatePropagation(); closeRef.current(); } };
     window.addEventListener('keydown', h);
     document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', h); document.body.style.overflow = ''; };
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', h);
+      modalStack.splice(modalStack.indexOf(me), 1);
+      if (!modalStack.length) document.body.style.overflow = '';
+    };
+  }, []);
   return (
     <div className="modal-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
       <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
@@ -85,12 +96,58 @@ export function categoryOptions(categories, kind) {
 
 export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
   const { data } = useApp();
-  const opts = categoryOptions(data.categories, kind);
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const cats = data.categories;
+  const cur = cats.find((c) => c.id === value);
+  const parent = cur?.parent_id ? cats.find((c) => c.id === cur.parent_id) : null;
+  const roots = cats.filter((c) => !c.parent_id && (!kind || c.kind === kind || c.kind === 'both'));
+  const ql = q.trim().toLowerCase();
+  const hit = (c) => !ql || c.name.toLowerCase().includes(ql);
+  const pick = (id) => { onChange(id); setOpen(false); setQ(''); };
+  const dot = (c) => <span className="dot" style={{ background: c?.color || 'var(--muted)' }} />;
   return (
-    <select className="input" value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
-      {allowEmpty && <option value="">{t('pick')}</option>}
-      {opts.map((o) => <option key={o.value} value={o.value}>{'  '.repeat(o.depth * 2)}{o.depth ? '↳ ' : ''}{o.label}</option>)}
-    </select>
+    <>
+      <button type="button" className="input cat-trigger" onClick={() => setOpen(true)}>
+        {cur ? (
+          <span className="row" style={{ gap: 6, minWidth: 0 }}>
+            {dot(parent || cur)}
+            {parent && <span className="muted">{parent.name}</span>}
+            {parent && <span className="muted">›</span>}
+            <b style={{ fontWeight: 600 }}>{cur.name}</b>
+          </span>
+        ) : <span className="muted">{t('pick')}</span>}
+        <span className="muted" aria-hidden>▾</span>
+      </button>
+      {open && (
+        <Modal title={t('category')} onClose={() => { setOpen(false); setQ(''); }}>
+          <input className="input" autoFocus placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="cat-list">
+            {allowEmpty && !ql && <button type="button" className={`cat-none${value == null ? ' on' : ''}`} onClick={() => pick(null)}>{t('none')}</button>}
+            {roots.map((r) => {
+              const kids = cats.filter((c) => c.parent_id === r.id);
+              const shownKids = kids.filter((k) => hit(k) || hit(r));
+              if (!hit(r) && !shownKids.length) return null;
+              return (
+                <div key={r.id} className="cat-group" style={{ '--c': r.color || 'var(--accent)' }}>
+                  <button type="button" className={`cat-parent${value === r.id ? ' on' : ''}`} onClick={() => pick(r.id)}>
+                    <span className="cat-swatch" />
+                    <span className="grow">{r.name}</span>
+                    {kids.length > 0 && <span className="tiny muted">{kids.length} {t('subcategories')}</span>}
+                    {value === r.id && <span>✓</span>}
+                  </button>
+                  {shownKids.length > 0 && (
+                    <div className="cat-kids">
+                      {shownKids.map((k) => <button type="button" key={k.id} className={`cat-kid${value === k.id ? ' on' : ''}`} onClick={() => pick(k.id)}>{k.name}</button>)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 

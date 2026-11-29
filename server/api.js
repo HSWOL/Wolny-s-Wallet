@@ -209,6 +209,7 @@ async function validateTx(body, settings) {
   t.type = body.type;
   if (!L.TYPES.includes(t.type)) return { error: 'invalid_type' };
   t.date = body.date || L.today();
+  t.time = /^\d{2}:\d{2}/.test(body.time || '') ? String(body.time).slice(0, 5) : (body.date && body.date !== L.today() ? null : L.nowTime());
   t.amount = Number(body.amount);
   if (!(t.amount > 0)) return { error: 'amount_required' };
   t.wallet_id = num(body.wallet_id);
@@ -261,7 +262,7 @@ async function validateTx(body, settings) {
   return { t, splits: t.is_split ? splits : [], tagIds };
 }
 
-const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id'];
+const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time'];
 
 async function saveTx(cq, id, v) {
   const { t, splits, tagIds } = v;

@@ -143,7 +143,7 @@ export default function App() {
         <NavLink to="/" end><span className="ico">🏠</span>{t('dashboard')}</NavLink>
         <NavLink to="/transactions"><span className="ico">🧾</span>{t('transactions')}</NavLink>
         <NavLink to="/codes"><span className="ico">🔢</span>{t('codes')}</NavLink>
-        <NavLink to="/reports"><span className="ico">📊</span>{t('reports')}</NavLink>
+        <NavLink to="/people"><span className="ico">🤝</span>{t("people_short")}</NavLink>
         <button onClick={() => setMenu(true)}><span className="ico">☰</span>{t('more')}</button>
       </nav>
       {txModal && <TxForm />}

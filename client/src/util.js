@@ -25,6 +25,15 @@ export function fdatetime(d) {
   const dt = new Date(String(d).replace(' ', 'T'));
   return dt.toLocaleString(getLang() === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
+export function nowTimeStr() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+export function ftime(tm) {
+  if (!tm) return '';
+  const [h, m] = String(tm).split(':').map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString(getLang() === 'ar' ? 'ar-EG' : 'en-GB', { hour: 'numeric', minute: '2-digit' });
+}
 export function todayStr() {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);

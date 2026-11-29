@@ -31,7 +31,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     q(`SELECT * FROM categories ${del} ORDER BY parent_id IS NOT NULL, name`),
     q(`SELECT * FROM investments ${del} ORDER BY name`),
     q(`SELECT * FROM tags ${del} ORDER BY name`),
-    q(`SELECT * FROM transactions ${del} ORDER BY date DESC, id DESC`),
+    q(`SELECT * FROM transactions ${del} ORDER BY date DESC, time DESC, id DESC`),
     q('SELECT * FROM transaction_splits ORDER BY id'),
     q('SELECT * FROM transaction_tags'),
     q('SELECT transaction_id, COUNT(*) c FROM attachments GROUP BY transaction_id'),
@@ -317,10 +317,16 @@ function filterTxs(ctx, f = {}) {
     const dir = f.order === 'asc' ? 1 : -1;
     if (f.sort === 'amount') return dir * (n(a.amount) * n(a.rate) - n(b.amount) * n(b.rate)) || b.id - a.id;
     if (a.date !== b.date) return dir * (a.date < b.date ? -1 : 1);
+    const ta = a.time || '', tb = b.time || '';
+    if (ta !== tb) return dir * (ta < tb ? -1 : 1);
     return dir * (a.id - b.id);
   });
 }
 
+function nowTime() {
+  // Cairo local time HH:MM
+  return new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(11, 16);
+}
 function today() {
   // Cairo local date
   const d = new Date(Date.now() + 2 * 3600 * 1000);
@@ -343,4 +349,4 @@ function addPeriod(dateStr, freq, every = 1) {
   return d.toISOString().slice(0, 10);
 }
 
-module.exports = { TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, addPeriod, n, r2 };
+module.exports = { TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, addPeriod, n, r2 };

@@ -268,6 +268,7 @@ const COLUMNS = [
   ['codes', 'expired_at', 'DATE DEFAULT NULL'],
   ['codes', 'replaces_id', 'INT DEFAULT NULL'],
   ['transactions', 'payment_method_id', 'INT DEFAULT NULL'],
+  ['transactions', 'time', 'TIME DEFAULT NULL'],
 ];
 
 async function migrate() {

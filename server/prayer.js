@@ -138,6 +138,7 @@ async function tick() {
   try {
     const cfg = await getCfg();
     if (!cfg.notify?.enabled || cfg.lat == null || cfg.lng == null) return;
+    try { const fr = await one("SELECT v FROM settings WHERE k='features'"); if (fr && JSON.parse(fr.v)?.prayer === false) return; } catch { /* ignore */ }
     const lang = (await one("SELECT v FROM settings WHERE k='language'"))?.v === '"en"' ? 'en' : 'ar';
     const now = Date.now();
     const today = localYmd(new Date(), cfg.tz);

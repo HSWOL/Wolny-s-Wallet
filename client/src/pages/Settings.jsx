@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { t } from '../i18n';
+import { FEATURES, feat } from '../features';
 import { useApp, undoToast } from '../store';
 import { Field, Seg, EntitySelect, CategorySelect, Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
@@ -11,7 +12,7 @@ import { bioLabel } from '../components/LockScreen';
 import StatementOptions, { stmtOpts } from '../components/StatementOptions';
 import { sendWhatsApp } from '../share';
 
-const TABS = ['general', 'currencies', 'tags', 'payment_methods', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
+const TABS = ['general', 'features', 'currencies', 'tags', 'payment_methods', 'codes', 'dashboard', 'notifications', 'security', 'backup'];
 
 export default function Settings() {
   const { tab = 'general' } = useParams();
@@ -21,6 +22,7 @@ export default function Settings() {
       <div className="page-head"><h1>⚙️ {t('settings')}</h1></div>
       <div className="tabs">{TABS.map((x) => <button key={x} className={tab === x ? 'on' : ''} onClick={() => nav('/settings/' + x)}>{t('s_' + x)}</button>)}</div>
       {tab === 'general' && <General />}
+      {tab === 'features' && <FeaturesSettings />}
       {tab === 'currencies' && <Currencies />}
       {tab === 'tags' && <Tags />}
       {tab === 'payment_methods' && <PaymentMethods />}
@@ -46,14 +48,31 @@ function General() {
       <Field label={t('theme')}><Seg value={s.theme || 'system'} onChange={(v) => saveSettings({ theme: v })} options={['light', 'dark', 'system'].map((x) => ({ value: x, label: t('th_' + x) }))} /></Field>
       <Field label={t('dup_window')}><div className="row"><input type="number" min="0" className="input" style={{ width: 100 }} value={dupDays} onChange={(e) => setDupDays(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ duplicates: { window_days: Number(dupDays) } }); toast(t('saved')); }}>{t('save')}</button></div></Field>
       <Field label={t('invoice_name_general')}><div className="row"><input className="input" style={{ flex: 1 }} value={inv} placeholder={t('app_name')} onChange={(e) => setInv(e.target.value)} /><button className="btn" onClick={async () => { await saveSettings({ invoice_name: inv }); toast(t('saved')); }}>{t('save')}</button></div><div className="tiny muted">{t('invoice_name_hint')}</div></Field>
-      <Field label={t('cc_mode')}>
+      {feat(s, 'credit_cards') && <Field label={t('cc_mode')}>
         <select className="input" value={s.credit_card_mode || 'debt'} onChange={async (e) => { await saveSettings({ credit_card_mode: e.target.value }); toast(t('saved')); }}>
           {['debt', 'negative', 'available', 'ignore'].map((m) => <option key={m} value={m}>{t('ccm_' + m)}</option>)}
         </select>
         <div className="tiny muted">{t('ccm_hint_' + (s.credit_card_mode || 'debt'))}</div>
-      </Field>
+      </Field>}
       <Field label={t('stmt_defaults')}><StatementOptions value={stmtOpts(s)} onChange={(v) => saveSettings({ statement_options: v })} /></Field>
       <InstallHint />
+    </div>
+  );
+}
+
+function FeaturesSettings() {
+  const { data, saveSettings, toast, toastError } = useApp();
+  const cur = data.settings.features || {};
+  const toggle = async (k, on) => { try { await saveSettings({ features: { ...cur, [k]: on } }); toast(t('saved')); } catch (e) { toastError(e); } };
+  return (
+    <div className="card col" style={{ gap: 4, maxWidth: 720 }}>
+      <div className="small muted" style={{ marginBottom: 6 }}>{t('features_hint')}</div>
+      {FEATURES.map((f) => (
+        <label key={f.key} className="row between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)', cursor: 'pointer', gap: 12 }}>
+          <span><b>{f.icon} {t('ft_' + f.key)}</b><div className="tiny muted">{t('ft_' + f.key + '_d')}</div></span>
+          <span className={`switch ${feat(data.settings, f.key) ? 'on' : ''}`}><input type="checkbox" checked={feat(data.settings, f.key)} onChange={(e) => toggle(f.key, e.target.checked)} /><i /></span>
+        </label>
+      ))}
     </div>
   );
 }
@@ -284,9 +303,10 @@ function NotificationSettings() {
       {tog('debt_due', 'n_debt_due', numIn('debt_due_days_before', 'n_debt_days'))}
       {tog('low_balance', 'n_low_balance')}
       {tog('budget_exceeded', 'n_budget', numIn('budget_warn_pct', 'n_budget_pct'))}
-      {tog('credit_cards', 'n_credit_cards')}
-      {tog('unusual_spend', 'n_unusual', numIn('unusual_pct', 'n_unusual_pct'))}
-      {tog('zakat', 'n_zakat')}
+      {feat(data.settings, 'credit_cards') && tog('credit_cards', 'n_credit_cards')}
+      {feat(data.settings, 'unusual') && tog('unusual_spend', 'n_unusual', numIn('unusual_pct', 'n_unusual_pct'))}
+      {feat(data.settings, 'zakat') && tog('zakat', 'n_zakat')}
+      {feat(data.settings, 'warranty') && tog('warranty', 'n_warranty')}
       {tog('duplicates', 'n_duplicates')}
       {tog('pending_codes', 'n_codes', numIn('pending_codes_days', 'n_codes_days'))}
       {tog('code_expiry', 'n_code_expiry', numIn('code_expiry_days', 'n_code_expiry_days'))}

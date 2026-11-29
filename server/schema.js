@@ -341,6 +341,8 @@ const COLUMNS = [
   ['transactions', 'no_bonus', 'TINYINT(1) NOT NULL DEFAULT 0'],
   ['transactions', 'card_months', 'INT DEFAULT NULL'],
   ['transactions', 'is_cashback', 'TINYINT(1) NOT NULL DEFAULT 0'],
+  ['transactions', 'warranty_until', 'DATE DEFAULT NULL'],
+  ['transactions', 'warranty_item', 'VARCHAR(120) DEFAULT NULL'],
   ['investments', 'area_m2', 'DECIMAL(12,2) DEFAULT NULL'],
   ['investments', 'price_per_m2', 'DECIMAL(16,2) DEFAULT NULL'],
   ['investments', 'contract_price', 'DECIMAL(16,2) DEFAULT NULL'],

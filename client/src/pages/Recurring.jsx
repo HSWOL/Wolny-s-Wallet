@@ -13,7 +13,7 @@ export default function Recurring() {
   const [form, setForm] = useState(null);
   const [fil, setFil] = useState('all');
   const [subs, setSubs] = useState([]);
-  useEffect(() => { api.get('/recurring').then(setRows).catch(toastError); api.get('/subscriptions/suggest').then(setSubs).catch(() => {}); }, [version]); // eslint-disable-line
+  useEffect(() => { api.get('/recurring').then(setRows).catch(toastError); if (data.settings.features?.subscriptions !== false && data.settings.features?.merchants !== false) api.get('/subscriptions/suggest').then(setSubs).catch(() => {}); else setSubs([]); }, [version]); // eslint-disable-line
   const dismiss = async (x) => { try { await saveSettings({ subs_dismissed: [...(data.settings.subs_dismissed || []), x.merchant_id] }); setSubs((l) => l.filter((y) => y.merchant_id !== x.merchant_id)); } catch (e) { toastError(e); } };
   const today = data.today;
   const days = (d) => Math.round((new Date(d) - new Date(today)) / 86400000);

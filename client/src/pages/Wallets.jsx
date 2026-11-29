@@ -9,6 +9,8 @@ import EntityForm from '../components/EntityForm';
 import TxList from '../components/TxList';
 import EntityReport from '../components/EntityReport';
 import CreditCard from '../components/CreditCard';
+import StatementImport from '../components/StatementImport';
+import { feat } from '../features';
 
 export function Wallets() {
   const { data, base } = useApp();
@@ -17,7 +19,7 @@ export function Wallets() {
   const rate = (c) => (c === base ? 1 : Number((data.settings.currencies || []).find((x) => x.code === c)?.rate || 1));
   const active = data.wallets.filter((w) => !w.archived);
   const archived = data.wallets.filter((w) => w.archived);
-  const isCC = (w) => w.type === 'credit_card';
+  const isCC = (w) => w.type === 'credit_card' && feat(data.settings, 'credit_cards');
   const total = active.filter((w) => !isCC(w)).reduce((a, w) => a + w.balance * rate(w.currency), 0);
   const ccUsed = active.filter(isCC).reduce((a, w) => a + Math.max(0, -w.balance) * rate(w.currency), 0);
   const card = (w) => (
@@ -49,9 +51,10 @@ export function Wallets() {
 
 export function WalletDetail() {
   const { id } = useParams();
-  const { maps, openTx, changed, toast, toastError } = useApp();
+  const { data, maps, openTx, changed, toast, toastError } = useApp();
   const nav = useNavigate();
   const [edit, setEdit] = useState(false);
+  const [imp, setImp] = useState(false);
   const w = maps.wallets[id];
   if (!w) return <Empty />;
   const del = async () => {
@@ -65,11 +68,12 @@ export function WalletDetail() {
         <div className="row wrap">
           <button className="btn primary" onClick={() => openTx({ wallet_id: w.id })}>+ {t('add_tx')}</button>
           <button className="btn" onClick={() => openTx({ type: 'transfer', wallet_id: w.id })}>⇄ {t('ts_transfer')}</button>
+          {feat(data.settings, 'statement_import') && <button className="btn" onClick={() => setImp(true)}>📥 {t('si_btn')}</button>}
           <button className="btn" onClick={() => setEdit(true)}>✎ {t('edit')}</button>
           <button className="btn danger" onClick={del}>🗑</button>
         </div>
       </div>
-      {w.type === 'credit_card' ? <CreditCard w={w} /> : <div className="kpi-row">
+      {w.type === 'credit_card' && feat(data.settings, 'credit_cards') ? <CreditCard w={w} /> : <div className="kpi-row">
         <div className="card stat"><span className="label">{t('balance')}</span><span className="value num"><Money v={w.balance} cur={w.currency} /></span></div>
         <div className="card stat"><span className="label">{t('opening_balance')}</span><span className="value num">{money(w.opening_balance, w.currency)}</span></div>
         <div className="card stat"><span className="label">{t('transactions')}</span><span className="value num">{w.tx_count}</span></div>
@@ -79,6 +83,7 @@ export function WalletDetail() {
       <EntityReport filter={{ wallet_id: w.id }} kind="wallet" walletId={w.id} />
       <TxList preset={{ wallet_id: w.id }} lock={{ wallet_id: true }} walletId={w.id} title={t('transactions')} exportName={`wallet-${w.name}`} />
       {edit && <EntityForm entity="wallets" item={w} onClose={() => setEdit(false)} />}
+      {imp && <StatementImport w={w} onClose={() => setImp(false)} />}
     </div>
   );
 }

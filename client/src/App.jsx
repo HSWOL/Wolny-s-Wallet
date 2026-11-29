@@ -7,6 +7,8 @@ import TxForm from './components/TxForm';
 import Login from './pages/Login';
 import LockScreen from './components/LockScreen';
 import { favPrefill } from './components/Favorites';
+import { feat } from './features';
+import Warranties from './pages/Warranties';
 import { clearOfflineData } from './offline';
 import Dashboard from './pages/Dashboard';
 import Transactions from './pages/Transactions';
@@ -40,15 +42,16 @@ const NAV = [
   { to: '/savings', ico: '🏦', key: 'savings' },
   { to: '/codes', ico: '🔢', key: 'codes', badge: 'codes', soft: true },
   { to: '/categories', ico: '🗂️', key: 'categories' },
-  { to: '/merchants', ico: '🏪', key: 'merchants' },
+  { to: '/merchants', ico: '🏪', key: 'merchants', feat: 'merchants' },
   { to: '/recurring', ico: '🔁', key: 'recurring', badge: 'recurring' },
   { to: '/duplicates', ico: '👯', key: 'duplicates', badge: 'duplicates' },
   { to: '/reports', ico: '📊', key: 'reports' },
   { to: '/goals', ico: '🎯', key: 'goals' },
-  { to: '/forecast', ico: '🔮', key: 'forecast' },
-  { to: '/zakat', ico: '🌙', key: 'zakat' },
+  { to: '/forecast', ico: '🔮', key: 'forecast', feat: 'forecast' },
+  { to: '/zakat', ico: '🌙', key: 'zakat', feat: 'zakat' },
+  { to: '/warranties', ico: '🛡️', key: 'warranties', feat: 'warranty' },
   'sep',
-  { to: '/prayer', ico: '🕌', key: 'prayer' },
+  { to: '/prayer', ico: '🕌', key: 'prayer', feat: 'prayer' },
   'sep',
   { to: '/notifications', ico: '🔔', key: 'notifications', badge: 'notifications' },
   { to: '/settings', ico: '⚙️', key: 'settings' },
@@ -63,7 +66,7 @@ function Sidebar({ open, onNav }) {
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`}>
       <div className="brand"><img src="/icon.svg" alt="" />{t('app_name')}</div>
-      {NAV.map((n, i) => n === 'sep' ? <div key={i} className="nav-sep" /> : (
+      {NAV.filter((n) => n === 'sep' || !n.feat || feat(data?.settings, n.feat)).map((n, i) => n === 'sep' ? <div key={i} className="nav-sep" /> : (
         <NavLink key={n.to} to={n.to} end={n.end} className="nav-link" onClick={onNav}>
           <span className="ico">{n.ico}</span>{t(n.key)}
           {n.badge && b[n.badge] > 0 && <span className={`badge ${n.soft ? 'soft' : ''}`}>{b[n.badge]}</span>}
@@ -113,6 +116,8 @@ export default function App() {
     const add = sp.get('add'), fav = sp.get('fav');
     if (!add && !fav) return;
     if (fav) { const f = (data.settings.favorites || []).find((x) => String(x.id) === fav); if (f) openTx(favPrefill(f)); }
+    else if (add === 'voice' || add === 'sms') openTx({ _auto: add });
+    else if (add === 'card') { const c = data.wallets.find((w) => w.type === 'credit_card' && !w.archived); const c2 = data.cards?.[c?.id]; openTx(c ? { type: 'transfer', to_wallet_id: c.id, wallet_id: data.wallets.find((w) => !w.archived && w.type !== 'credit_card')?.id || null, amount: c2?.due || '', notes: `${t('cc_payment')} · ${c.name}` } : { type: 'transfer' }); }
     else openTx(add === '1' ? {} : { type: add });
     sp.delete('add'); sp.delete('fav'); setSp(sp, { replace: true });
   }, [data]); // eslint-disable-line
@@ -155,6 +160,7 @@ export default function App() {
             <Route path="/merchants/:id" element={<MerchantDetail />} />
             <Route path="/forecast" element={<Forecast />} />
             <Route path="/zakat" element={<Zakat />} />
+            <Route path="/warranties" element={<Warranties />} />
             <Route path="/recurring" element={<Recurring />} />
             <Route path="/codes" element={<Codes />} />
             <Route path="/duplicates" element={<Duplicates />} />
@@ -179,7 +185,7 @@ export default function App() {
         <button onClick={() => setMenu(true)}><span className="ico">☰</span>{t('more')}</button>
       </nav>
       {txModal && <TxForm />}
-      <PrayerAlarm />
+      {feat(data?.settings, 'prayer') && <PrayerAlarm />}
     </div>
   );
 }

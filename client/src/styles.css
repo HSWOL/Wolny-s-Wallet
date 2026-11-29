@@ -483,3 +483,11 @@ html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 999
 .bar-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 8px; align-items: center; padding: 5px 0; font-size: .9rem; }
 .bar-row .bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .bar-row .bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.switch { position: relative; width: 44px; height: 24px; flex: none; }
+.switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); transition: background .15s; pointer-events: none; }
+.switch i::after { content: ''; position: absolute; top: 2px; inset-inline-start: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: inset-inline-start .15s; }
+.switch.on i { background: var(--accent); border-color: var(--accent); }
+.switch.on i::after { inset-inline-start: 22px; }
+.mic-on { animation: micpulse 1.2s infinite; }
+@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--neg) 50%, transparent); } 50% { box-shadow: 0 0 0 8px transparent; } }

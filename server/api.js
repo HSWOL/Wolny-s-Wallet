@@ -42,7 +42,7 @@ async function publicSettings() {
   return s;
 }
 r.put('/settings', wrap(async (req, res) => {
-  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options', 'credit_card_mode', 'subs_dismissed', 'zakat', 'prayer'];
+  const allowed = ['language', 'theme', 'base_currency', 'multi_currency', 'currencies', 'codes', 'dashboard', 'duplicates', 'notifications', 'date_format', 'first_day', 'invoice_name', 'favorites', 'statement_options', 'credit_card_mode', 'subs_dismissed', 'zakat', 'features', 'prayer'];
   for (const [k, v] of Object.entries(req.body || {})) {
     if (!allowed.includes(k)) continue;
     await q('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, JSON.stringify(v)]);
@@ -348,6 +348,8 @@ async function validateTx(body, settings) {
   t.no_bonus = body.no_bonus ? 1 : 0;
   t.card_months = t.type === 'expense' && Number(body.card_months) > 1 ? Math.min(60, Math.round(Number(body.card_months))) : null;
   t.is_cashback = t.type === 'income' && body.is_cashback ? 1 : 0;
+  t.warranty_until = t.type === 'expense' && /^\d{4}-\d{2}-\d{2}/.test(String(body.warranty_until || '')) ? String(body.warranty_until).slice(0, 10) : null;
+  t.warranty_item = t.warranty_until ? String(body.warranty_item || '').trim().slice(0, 120) || null : null;
   t.payment_method_id = L.SEND_TYPES.includes(t.type) ? num(body.payment_method_id) : null;
 
   const needsWallet = !(t.type === 'income' && t.income_target !== 'wallet');
@@ -383,7 +385,7 @@ async function validateTx(body, settings) {
   return { t, splits: t.is_split ? splits : [], tagIds };
 }
 
-const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time', 'savings_id', 'quantity', 'merchant_id', 'no_bonus', 'card_months', 'is_cashback'];
+const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time', 'savings_id', 'quantity', 'merchant_id', 'no_bonus', 'card_months', 'is_cashback', 'warranty_until', 'warranty_item'];
 
 async function saveTx(cq, id, v) {
   const { t, splits, tagIds } = v;

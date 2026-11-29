@@ -182,7 +182,8 @@ async function runChecks({ force = false } = {}) {
     }
   }
   // credit cards: payment due, overdue (with the late cost), monthly spend limit, bonus about to expire
-  if (cfg.credit_cards !== false) {
+  const featOn = (k) => (ctx.settings.features || {})[k] !== false;
+  if (cfg.credit_cards !== false && featOn('credit_cards')) {
     const cs = L.cardStats(ctx);
     for (const w of ctx.wallets.filter(L.isCard)) {
       const c = cs[w.id]; if (!c) continue;
@@ -199,24 +200,24 @@ async function runChecks({ force = false } = {}) {
       if (c.bonus_expiring > 0.005) await add('card', t.card_bonus(w.name, fmt(c.bonus_expiring, cur), c.bonus_expiring_date), `/wallets/${w.id}`, `card-bonus-${w.id}-${c.bonus_expiring_date}`);
     }
   }
-  if (cfg.unusual_spend !== false) {
+  if (cfg.unusual_spend !== false && featOn('unusual')) {
     const ins = require('./insights');
     for (const u of ins.unusual(ctx, { pct: Number(cfg.unusual_pct) || 50, today })) {
       await add('unusual', t.unusual(u.name, u.pct, fmt(u.spent, base), fmt(u.avg, base)), u.kind === 'merchant' ? `/merchants/${u.id}` : `/categories/${u.id}`, `unusual-${u.kind}-${u.id}-${u.month}`);
     }
   }
-  if (cfg.zakat !== false && ctx.settings.zakat && ctx.settings.zakat.hijri_month) {
+  if (cfg.zakat !== false && featOn('zakat') && ctx.settings.zakat && ctx.settings.zakat.hijri_month) {
     const z = require('./insights').zakat(ctx, { today });
     if (z.next_date && z.due > 0 && z.remaining > 0) {
       if (z.days_left === 0) await add('zakat', t.zakat_today(fmt(z.remaining, base)), '/zakat', `zakat-today-${z.next_date}`);
       else if (z.days_left <= 7) await add('zakat', t.zakat_soon(z.next_date, fmt(z.remaining, base)), '/zakat', `zakat-soon-${z.next_date}`);
     }
   }
-  if (cfg.warranty !== false) {
+  if (cfg.warranty !== false && featOn('warranty')) {
     for (const x of ctx.txs) {
       if (!x.warranty_until) continue;
       const left = days(String(x.warranty_until).slice(0, 10), today);
-      if (left >= 0 && left <= 14) await add('warranty', t.warranty(x.notes || ctx.categories.find((c) => c.id === x.category_id)?.name || '#' + x.id, String(x.warranty_until).slice(0, 10)), `/transactions?tx=${x.id}`, `warranty-${x.id}-${left <= 3 ? 'last' : 'soon'}`);
+      if (left >= 0 && left <= 14) await add('warranty', t.warranty(x.warranty_item || x.notes || ctx.categories.find((c) => c.id === x.category_id)?.name || '#' + x.id, String(x.warranty_until).slice(0, 10)), '/warranties', `warranty-${x.id}-${left <= 3 ? 'last' : 'soon'}`);
     }
   }
   if (cfg.duplicates !== false) {

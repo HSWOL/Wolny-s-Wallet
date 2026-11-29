@@ -43,6 +43,50 @@
       ]
     },
     {
+      "name": "إدخال بالصوت / Voice entry",
+      "short_name": "بالصوت",
+      "url": "/?add=voice",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "لصق رسالة البنك / Paste bank SMS",
+      "short_name": "رسالة البنك",
+      "url": "/?add=sms",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "سداد كارت / Pay card",
+      "short_name": "سداد كارت",
+      "url": "/?add=card",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "تحويل / Transfer",
+      "short_name": "تحويل",
+      "url": "/?add=transfer",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "دين جديد / New debt",
       "short_name": "دين",
       "url": "/?add=lend",

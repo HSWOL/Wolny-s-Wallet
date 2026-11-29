@@ -3,6 +3,7 @@ import { api } from '../api';
 import { t } from '../i18n';
 import { useApp } from '../store';
 import { todayStr } from '../util';
+import { feat } from '../features';
 import { Modal, Field, CategorySelect, EntitySelect, WalletSelect, NumInput } from './ui';
 
 export const WALLET_TYPES = ['cash', 'bank', 'card', 'ewallet', 'savings', 'credit_card', 'other'];
@@ -68,7 +69,7 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   let body;
   if (entity === 'wallets') body = (<>
     <div className="grid g2">{text('name', t('name'))}
-      <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{WALLET_TYPES.map((x) => <option key={x} value={x}>{t('w_' + x)}</option>)}</select></Field>
+      <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{WALLET_TYPES.filter((x) => x !== 'credit_card' || feat(data.settings, 'credit_cards') || f.type === 'credit_card').map((x) => <option key={x} value={x}>{t('w_' + x)}</option>)}</select></Field>
       {f.type === 'credit_card' ? <>{text('credit_limit', t('cc_limit'), 'number')}{text('cc_used', t('cc_used_now'), 'number')}</> : text('opening_balance', t('opening_balance'), 'number')}
       {curSel}{f.type !== 'credit_card' && text('low_balance', t('low_balance'), 'number')}{color()}</div>
     {f.type === 'credit_card' && <div className="card soft" style={{ padding: 12, marginBottom: 10 }}>

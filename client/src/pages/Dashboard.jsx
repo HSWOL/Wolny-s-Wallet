@@ -8,6 +8,7 @@ import { Money, Empty } from '../components/ui';
 import { TxRow } from '../components/TxList';
 import Favorites from '../components/Favorites';
 import { NextPrayerCard } from './Prayer';
+import { feat } from '../features';
 import { BarsChart, Donut, LinesChart } from '../components/charts';
 
 export function payRecurring(openTx, r) {
@@ -28,7 +29,7 @@ export default function Dashboard() {
   return (
     <div className="col" style={{ gap: 16 }}>
       <Favorites />
-      <NextPrayerCard />
+      {feat(data.settings, 'prayer') && <NextPrayerCard />}
       <div className="grid g3">
         <div className="card hero clickable" style={{ gridColumn: 'span 2' }} onClick={(e) => !e.target.closest('a') && nav('/reports?tab=networth')}>
           <div className="row between"><span className="label">{t('headline_net')}</span><Link to="/settings/dashboard" className="chip" style={{ color: '#fff' }}>✎ {t('customize')}</Link></div>
@@ -116,11 +117,13 @@ export default function Dashboard() {
       </div>
 
       {(() => {
-        const top = (data.merchants || []).filter((m) => m.month_spend > 0).sort((a, b) => b.month_spend - a.month_spend).slice(0, 5);
+        const F = (k) => feat(data.settings, k);
+        const top = !F('merchants') ? [] : (data.merchants || []).filter((m) => m.month_spend > 0).sort((a, b) => b.month_spend - a.month_spend).slice(0, 5);
         const max = top[0]?.month_spend || 1;
-        const cards = data.wallets.filter((w) => w.type === 'credit_card' && !w.archived && data.cards?.[w.id]);
-        const fc = d.forecast;
-        if (!top.length && !fc && !cards.length && !d.unusual?.length) return null;
+        const cards = !F('credit_cards') ? [] : data.wallets.filter((w) => w.type === 'credit_card' && !w.archived && data.cards?.[w.id]);
+        const fc = F('forecast') ? d.forecast : null;
+        const unusual = F('unusual') ? d.unusual || [] : [];
+        if (!top.length && !fc && !cards.length && !unusual.length) return null;
         return (
           <div className="grid g2">
             {fc && (
@@ -154,10 +157,10 @@ export default function Dashboard() {
                 ); })}
               </div>
             )}
-            {d.unusual?.length > 0 && (
+            {unusual.length > 0 && (
               <div className="card">
                 <div className="card-head"><h3>📈 {t('unusual_title')}</h3></div>
-                {d.unusual.map((u) => (
+                {unusual.map((u) => (
                   <div key={u.kind + u.id} className="row between clickable" style={{ padding: '6px 0' }} onClick={() => nav(u.kind === 'merchant' ? '/merchants/' + u.id : '/categories/' + u.id)}>
                     <span>{u.kind === 'merchant' ? '🏪' : '🗂️'} {u.name}<div className="tiny muted">{t('unusual_avg')}: {money(u.avg)}</div></span>
                     <span style={{ textAlign: 'end' }}><b className="num neg">{money(u.spent)}</b><div className="tiny neg">▲ {u.pct}%</div></span>

@@ -399,6 +399,7 @@ function filterTxs(ctx, f = {}) {
     }
     if (personIds.length && !personIds.includes(t.person_id)) return false;
     if (merchantIds.length && !merchantIds.includes(t.merchant_id)) return false;
+    if (f.has_warranty === '1' && !t.warranty_until) return false;
     if (pmIds.length && !pmIds.includes(t.payment_method_id)) return false;
     if (saveIds.length && !saveIds.includes(t.savings_id)) return false;
     if (invIds.length && !invIds.includes(t.investment_id)) return false;

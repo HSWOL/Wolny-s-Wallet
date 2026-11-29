@@ -115,6 +115,27 @@ function CodesSettings() {
         <Field label={t('codes_income_cat')}><CategorySelect kind="income" value={c.income_category_id} onChange={(v) => setC({ ...c, income_category_id: v })} /></Field>
       </div>
       <SaveBar onSave={save} />
+      <div className="nav-sep" />
+      <Marketers />
+    </div>
+  );
+}
+
+function Marketers() {
+  const { data, changed, toast } = useApp();
+  const [form, setForm] = useState(null);
+  const del = async (m) => { if (!window.confirm(t('confirm_delete'))) return; await api.del('/marketers/' + m.id); toast(t('deleted')); changed(); };
+  return (
+    <div className="col" style={{ gap: 8 }}>
+      <div className="row between"><h3>{t('marketers')}</h3><button className="btn primary sm" onClick={() => setForm({})}>+ {t('add')}</button></div>
+      <div className="small muted">{t('marketers_hint')}</div>
+      {!data.marketers.length ? <Empty /> : data.marketers.map((m) => (
+        <div key={m.id} className="row between" style={{ padding: '7px 0', borderBottom: '1px solid var(--border)', opacity: m.active ? 1 : 0.5 }}>
+          <span><b>{m.name}</b>{m.phone && <span className="tiny muted num"> · {m.phone}</span>}{!m.active && <span className="tiny muted"> · {t('closed')}</span>}</span>
+          <span className="row" style={{ gap: 2 }}><button className="btn sm ghost" onClick={() => setForm(m)}>✎</button><button className="btn sm ghost danger" onClick={() => del(m)}>🗑</button></span>
+        </div>
+      ))}
+      {form && <EntityForm entity="marketers" item={form.id ? form : null} onClose={() => setForm(null)} />}
     </div>
   );
 }
@@ -200,6 +221,7 @@ function NotificationSettings() {
       {tog('budget_exceeded', 'n_budget', numIn('budget_warn_pct', 'n_budget_pct'))}
       {tog('duplicates', 'n_duplicates')}
       {tog('pending_codes', 'n_codes', numIn('pending_codes_days', 'n_codes_days'))}
+      {tog('code_expiry', 'n_code_expiry', numIn('code_expiry_days', 'n_code_expiry_days'))}
       {tog('weekly_summary', 'n_weekly')}
       {tog('monthly_summary', 'n_monthly')}
       {tog('backup_reminder', 'n_backup', numIn('backup_every_days', 'n_backup_days'))}

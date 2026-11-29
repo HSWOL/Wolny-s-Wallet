@@ -75,6 +75,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
     categories: ctx.categories.map((c) => ({ ...c, tx_count: counts.tx.category?.[c.id] || 0 })),
     investments: ctx.investments.map((i) => ({ ...i, ...inv[i.id], tx_count: counts.tx.investment?.[i.id] || 0 })),
     tags: ctx.tags.map((t) => ({ ...t, tx_count: counts.tx.tag?.[t.id] || 0 })),
+    marketers: await q('SELECT * FROM marketers WHERE deleted_at IS NULL ORDER BY active DESC, name'),
     badges: { notifications: unread.c, recurring: dueRec.c, codes: pendingCodes.c, duplicates: dups.length },
     today: L.today(),
   });
@@ -88,10 +89,12 @@ const ENTITIES = {
   tags: ['name', 'color'],
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
   goals: ['name', 'target', 'saved', 'wallet_id', 'deadline', 'notes'],
+  marketers: ['name', 'phone', 'active', 'notes'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
 };
 const NUMERIC = ['opening_balance', 'low_balance', 'monthly_budget', 'target', 'saved', 'amount', 'parent_id', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'every_n', 'remind_days_before', 'sort'];
 const BOOL = ['archived', 'notify', 'active'];
+
 function pick(entity, body) {
   const out = {};
   for (const f of ENTITIES[entity]) {
@@ -389,7 +392,7 @@ r.post('/codes', wrap(async (req, res) => {
     if (!code) continue;
     const amount = num(c.amount) ?? Number(settings.codes?.default_amount || 0);
     if (!(amount > 0)) return bad(res, 'amount_required');
-    const result = await q('INSERT INTO codes (code, amount, commission_pct, notes) VALUES (?,?,?,?)', [code, amount, num(c.commission_pct), nul(c.notes)]);
+    const result = await q('INSERT INTO codes (code, amount, commission_pct, notes, marketer_id, expires_at) VALUES (?,?,?,?,?,?)', [code, amount, num(c.commission_pct), nul(c.notes), num(c.marketer_id ?? req.body.marketer_id), nul(c.expires_at ?? req.body.expires_at)]);
     created.push(result.insertId);
     await audit('codes', result.insertId, 'create', null, { code, amount }, code);
   }
@@ -398,10 +401,12 @@ r.post('/codes', wrap(async (req, res) => {
 r.put('/codes/:id', wrap(async (req, res) => {
   const before = await one('SELECT * FROM codes WHERE id=?', [req.params.id]);
   if (!before) return res.status(404).json({ error: 'not_found' });
-  const { code, amount, commission_pct, notes, status } = req.body || {};
-  await q('UPDATE codes SET code=?, amount=?, commission_pct=?, notes=?, status=? WHERE id=?', [
+  const { code, amount, commission_pct, notes, status, marketer_id, expires_at } = req.body || {};
+  const allowedStatus = ['pending', 'cancelled'];
+  const nextStatus = ['paid', 'expired'].includes(before.status) ? before.status : (allowedStatus.includes(status) ? status : before.status);
+  await q('UPDATE codes SET code=?, amount=?, commission_pct=?, notes=?, status=?, marketer_id=?, expires_at=? WHERE id=?', [
     code ?? before.code, num(amount) ?? before.amount, commission_pct === undefined ? before.commission_pct : num(commission_pct), notes === undefined ? before.notes : nul(notes),
-    before.status === 'paid' ? 'paid' : (status || before.status), before.id,
+    nextStatus, marketer_id === undefined ? before.marketer_id : num(marketer_id), expires_at === undefined ? before.expires_at : nul(expires_at), before.id,
   ]);
   const row = await one('SELECT * FROM codes WHERE id=?', [before.id]);
   await audit('codes', row.id, 'update', before, row, row.code);
@@ -413,6 +418,39 @@ r.delete('/codes/:id', wrap(async (req, res) => {
   await q('UPDATE codes SET deleted_at=NOW() WHERE id=?', [before.id]);
   await audit('codes', before.id, 'delete', before, null, before.code);
   res.json({ ok: true });
+}));
+r.post('/codes/:id/expire', wrap(async (req, res) => {
+  const code = await one('SELECT * FROM codes WHERE id=? AND deleted_at IS NULL', [req.params.id]);
+  if (!code) return res.status(404).json({ error: 'not_found' });
+  if (code.status !== 'pending') return bad(res, 'only_pending_can_expire');
+  const date = (req.body && req.body.date) || L.today();
+  await q("UPDATE codes SET status='expired', expired_at=? WHERE id=?", [date, code.id]);
+  await audit('codes', code.id, 'expire', code, { expired_at: date }, code.code);
+  res.json({ ok: true });
+}));
+r.post('/codes/:id/unexpire', wrap(async (req, res) => {
+  const code = await one('SELECT * FROM codes WHERE id=?', [req.params.id]);
+  if (!code) return res.status(404).json({ error: 'not_found' });
+  const rep = await one('SELECT id FROM codes WHERE replaces_id=? AND deleted_at IS NULL', [code.id]);
+  if (rep) return bad(res, 'has_replacement');
+  await q("UPDATE codes SET status='pending', expired_at=NULL WHERE id=? AND status='expired'", [code.id]);
+  await audit('codes', code.id, 'unexpire', code, null, code.code);
+  res.json({ ok: true });
+}));
+r.post('/codes/:id/replace', wrap(async (req, res) => {
+  const orig = await one('SELECT * FROM codes WHERE id=? AND deleted_at IS NULL', [req.params.id]);
+  if (!orig) return res.status(404).json({ error: 'not_found' });
+  if (orig.status !== 'expired') return bad(res, 'only_expired_can_be_replaced');
+  const existing = await one('SELECT id FROM codes WHERE replaces_id=? AND deleted_at IS NULL', [orig.id]);
+  if (existing) return bad(res, 'has_replacement');
+  const b = req.body || {};
+  const codeNo = String(b.code || '').trim();
+  if (!codeNo) return bad(res, 'code_required');
+  const result = await q('INSERT INTO codes (code, amount, commission_pct, notes, marketer_id, expires_at, replaces_id) VALUES (?,?,?,?,?,?,?)', [
+    codeNo, num(b.amount) ?? orig.amount, orig.commission_pct, nul(b.notes), orig.marketer_id, nul(b.expires_at), orig.id,
+  ]);
+  await audit('codes', result.insertId, 'create', null, { code: codeNo, replaces: orig.code }, codeNo);
+  res.json({ ok: true, id: result.insertId });
 }));
 r.post('/codes/:id/pay', wrap(async (req, res) => {
   const code = await one('SELECT * FROM codes WHERE id=? AND deleted_at IS NULL', [req.params.id]);
@@ -430,6 +468,10 @@ r.post('/codes/:id/pay', wrap(async (req, res) => {
   };
   const v = await validateTx(payBody, settings);
   if (v.error) return bad(res, v.error);
+  const marketer = code.marketer_id ? await one('SELECT name FROM marketers WHERE id=?', [code.marketer_id]) : null;
+  const orig = code.replaces_id ? await one('SELECT code FROM codes WHERE id=?', [code.replaces_id]) : null;
+  const extra = [marketer ? (settings.language === 'en' ? `Marketer: ${marketer.name}` : `الماركتير: ${marketer.name}`) : null, orig ? (settings.language === 'en' ? `Replaces ${orig.code}` : `بديل لـ ${orig.code}`) : null].filter(Boolean).join(' · ');
+  if (extra) v.t.notes = [v.t.notes, extra].filter(Boolean).join(' · ');
   const commission = Math.round(Number(code.amount) * pct) / 100;
   const result = await dbtx(async (cq) => {
     const payId = await saveTx(cq, null, v);
@@ -527,7 +569,7 @@ r.post('/push/test', wrap(async (req, res) => {
 }));
 
 // ---------- trash ----------
-const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code' };
+const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name' };
 r.get('/trash', wrap(async (req, res) => {
   const out = [];
   for (const [entity, label] of Object.entries(TRASH)) {
@@ -583,7 +625,7 @@ r.get('/audit', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'goals', 'duplicate_reviews'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'goals', 'duplicate_reviews'];
 r.get('/backup', wrap(async (req, res) => {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };
   for (const t of BACKUP_TABLES) {

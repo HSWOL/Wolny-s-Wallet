@@ -159,6 +159,15 @@ const TABLES = [
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS marketers (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  phone VARCHAR(50) DEFAULT NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  notes TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS goals (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(150) NOT NULL,
@@ -234,6 +243,8 @@ const DEFAULT_SETTINGS = {
     duplicates: true,
     pending_codes: true,
     pending_codes_days: 7,
+    code_expiry: true,
+    code_expiry_days: 2,
     weekly_summary: true,
     monthly_summary: true,
     backup_reminder: true,
@@ -242,8 +253,27 @@ const DEFAULT_SETTINGS = {
   },
 };
 
+// Columns added after the first release (CREATE TABLE IF NOT EXISTS won't add them)
+const COLUMNS = [
+  ['codes', 'marketer_id', 'INT DEFAULT NULL'],
+  ['codes', 'expires_at', 'DATE DEFAULT NULL'],
+  ['codes', 'expired_at', 'DATE DEFAULT NULL'],
+  ['codes', 'replaces_id', 'INT DEFAULT NULL'],
+];
+
 async function migrate() {
   for (const sql of TABLES) await q(sql);
+  for (const [table, col, def] of COLUMNS) {
+    const has = await one('SELECT COUNT(*) c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [table, col]);
+    if (!has.c) await q(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
+  // new notification defaults merged into an existing settings row
+  const nrow = await one("SELECT v FROM settings WHERE k='notifications'");
+  if (nrow) {
+    const cur = JSON.parse(nrow.v);
+    const merged = { ...DEFAULT_SETTINGS.notifications, ...cur };
+    if (JSON.stringify(merged) !== JSON.stringify(cur)) await q("UPDATE settings SET v=? WHERE k='notifications'", [JSON.stringify(merged)]);
+  }
   // settings defaults
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     const row = await one('SELECT k FROM settings WHERE k=?', [k]);

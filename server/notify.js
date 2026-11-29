@@ -45,6 +45,8 @@ const T = {
     budget_over: (c, p) => [`عديت ميزانية ${c}`, `صرفت ${p}% من ميزانية الشهر.`],
     dup: (c) => ['معاملات مشتبه في تكرارها', `فيه ${c} حالة محتاجة مراجعة.`],
     codes: (c, d) => ['أكواد معلقة', `${c} كود لسه متدفعش من أكتر من ${d} يوم.`],
+    code_exp: (c, d) => [`كود قرب ينتهي: ${c}`, `تاريخ الانتهاء ${d} ولسه متدفعش.`],
+    code_expired: (c, d) => [`كود عدى تاريخه: ${c}`, `انتهى ${d}. علّمه منتهي وضيف بديل له.`],
     weekly: (i, e) => ['ملخص الأسبوع', `الدخل ${i} • المصروف ${e}`],
     monthly: (i, e) => ['ملخص الشهر', `الدخل ${i} • المصروف ${e}`],
     backup: () => ['وقت النسخة الاحتياطية', 'نزّل نسخة احتياطية من الإعدادات عشان بياناتك تفضل في أمان.'],
@@ -62,6 +64,8 @@ const T = {
     budget_over: (c, p) => [`Budget exceeded: ${c}`, `You spent ${p}% of this month's budget.`],
     dup: (c) => ['Suspected duplicates', `${c} case(s) need review.`],
     codes: (c, d) => ['Pending codes', `${c} code(s) unpaid for more than ${d} days.`],
+    code_exp: (c, d) => [`Code expiring soon: ${c}`, `Expires ${d} and is still unpaid.`],
+    code_expired: (c, d) => [`Code past its date: ${c}`, `Expired ${d}. Mark it expired and add a replacement.`],
     weekly: (i, e) => ['Weekly summary', `Income ${i} • Expenses ${e}`],
     monthly: (i, e) => ['Monthly summary', `Income ${i} • Expenses ${e}`],
     backup: () => ['Time for a backup', 'Download a backup from Settings to keep your data safe.'],
@@ -150,6 +154,14 @@ async function runChecks({ force = false } = {}) {
     const d = Number(cfg.pending_codes_days ?? 7);
     const row = await one("SELECT COUNT(*) c FROM codes WHERE deleted_at IS NULL AND status='pending' AND created_at < DATE_SUB(NOW(), INTERVAL ? DAY)", [d]);
     if (row.c > 0) await add('codes', t.codes(row.c, d), '/codes', `codes-${row.c}-${bucket}`);
+  }
+  if (cfg.code_expiry !== false) {
+    const rows = await q("SELECT id, code, expires_at FROM codes WHERE deleted_at IS NULL AND status='pending' AND expires_at IS NOT NULL");
+    for (const c of rows) {
+      const left = days(c.expires_at, today);
+      if (left < 0) await add('codes', t.code_expired(c.code, c.expires_at), '/codes', `code-expired-${c.id}`);
+      else if (left <= Number(cfg.code_expiry_days ?? 2)) await add('codes', t.code_exp(c.code, c.expires_at), '/codes', `code-exp-${c.id}`);
+    }
   }
   const sumRange = (from, to) => {
     let inc = 0, ex = 0;

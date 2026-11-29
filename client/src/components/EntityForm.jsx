@@ -14,6 +14,7 @@ const DEFAULTS = {
   people: { name: '', kind: 'person', phone: '', email: '', notes: '' },
   categories: { name: '', kind: 'expense', parent_id: null, color: '', monthly_budget: '', notes: '' },
   tags: { name: '', color: '#2563eb' },
+  marketers: { name: '', phone: '', active: true, notes: '' },
   investments: { name: '', type: 'business', currency: '', start_date: '', status: 'active', notes: '' },
   goals: { name: '', target: '', saved: 0, wallet_id: null, deadline: '', notes: '' },
   recurring: { name: '', type: 'expense', amount: '', wallet_id: null, category_id: null, person_id: null, investment_id: null, frequency: 'monthly', every_n: 1, next_due: todayStr(), remind_days_before: 2, notify: true, active: true, notes: '' },
@@ -58,6 +59,9 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
       <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}><option value="expense">{t('kind_expense')}</option><option value="income">{t('kind_income')}</option><option value="both">{t('kind_both')}</option></select></Field>
       <Field label={t('parent')}><EntitySelect items={data.categories.filter((c) => !c.parent_id && c.id !== item?.id)} value={f.parent_id} onChange={(v) => set({ parent_id: v })} emptyLabel={t('none')} /></Field>
       {text('monthly_budget', t('monthly_budget'), 'number')}{color()}</div>{notes}</>);
+  if (entity === 'marketers') body = (<>
+    <div className="grid g2">{text('name', t('name'))}{text('phone', t('phone'), 'tel')}</div>
+    <label className="check"><input type="checkbox" checked={!!f.active} onChange={(e) => set({ active: e.target.checked })} />{t('active')}</label>{notes}</>);
   if (entity === 'tags') body = <div className="grid g2">{text('name', t('name'))}{color()}</div>;
   if (entity === 'investments') body = (<>
     <div className="grid g2">{text('name', t('name'))}

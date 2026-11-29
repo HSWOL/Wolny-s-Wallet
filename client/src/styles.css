@@ -458,3 +458,15 @@ html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 999
 .pr-savebar { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); display: flex; justify-content: flex-start; z-index: 5; }
 .pr-savebar .btn { box-shadow: var(--shadow); padding-inline: 28px; }
 @media (max-width: 900px) { .pr-savebar { bottom: calc(80px + env(safe-area-inset-bottom)); } }
+/* prayer times are not money: keep them visible in privacy mode */
+.privacy .pr-page .num, .privacy .pr-page .value { filter: none; user-select: auto; }
+.pr-row.pending { background: color-mix(in srgb, var(--warn-soft) 55%, transparent); }
+.pr-row.asking { outline: 2px solid var(--accent); outline-offset: -2px; animation: pr-pulse 1.4s ease-in-out 3; }
+@keyframes pr-pulse { 50% { background: var(--accent-soft); } }
+.pr-q { margin-inline-start: 6px; color: var(--warn); font-weight: 600; }
+.pr-fastbar { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .12); font-size: .9rem; }
+.pr-rm-list { margin-top: 12px; max-height: 420px; overflow-y: auto; }
+.pr-rm-row { display: grid; grid-template-columns: minmax(0, 1.6fr) 1fr 1fr auto; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--border); }
+.pr-rm-row.head { font-size: .75rem; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.pr-rm-row.today { background: var(--accent-soft); border-radius: 8px; }
+.pr-rm-row .pr-btn { padding: 4px 8px; }

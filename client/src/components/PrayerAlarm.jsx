@@ -15,6 +15,7 @@ export default function PrayerAlarm() {
   const nav = useNavigate();
   const cfg = useMemo(() => prayerCfg(data.settings), [data.settings]);
   const [logged, setLogged] = useState(new Set());
+  const [fastDays, setFastDays] = useState(new Set());
   const [playing, setPlaying] = useState(null);
   const [ask, setAsk] = useState(null);
   const [tick, setTick] = useState(0);
@@ -23,7 +24,10 @@ export default function PrayerAlarm() {
   useEffect(() => { unlockAudio(); return onPlaying(setPlaying); }, []);
   const loadLogged = () => {
     const today = ymdIn(new Date(), cfg.tz);
-    api.get(`/prayer/log?from=${addDays(today, -1)}&to=${today}`).then((r) => setLogged(new Set(r.prayers.map((x) => `${String(x.date).slice(0, 10)}|${x.prayer}`)))).catch(() => {});
+    api.get(`/prayer/log?from=${addDays(today, -1)}&to=${addDays(today, 1)}`).then((r) => {
+      setLogged(new Set(r.prayers.map((x) => `${String(x.date).slice(0, 10)}|${x.prayer}`)));
+      setFastDays(new Set(r.fasts.filter((f) => f.status === 'fasted').map((f) => String(f.date).slice(0, 10))));
+    }).catch(() => {});
   };
   useEffect(() => { loadLogged(); }, [version, cfg.tz]); // eslint-disable-line
   useEffect(() => {
@@ -37,7 +41,7 @@ export default function PrayerAlarm() {
   useEffect(() => {
     clearTimeout(timer.current);
     const now = Date.now();
-    const evs = upcomingEvents(cfg, logged, now);
+    const evs = upcomingEvents(cfg, logged, now, fastDays);
     // an alert that came due in the last 3 minutes (e.g. the tab was asleep) still plays
     for (const e of evs) {
       const key = `${e.kind}-${e.d}-${e.p}-${e.k || 0}`;
@@ -50,7 +54,7 @@ export default function PrayerAlarm() {
     const next = evs.find((e) => e.at > now);
     if (next) timer.current = setTimeout(() => setTick((x) => x + 1), Math.min(next.at - now + 200, 30 * 60000));
     return () => clearTimeout(timer.current);
-  }, [cfg, logged, tick]);
+  }, [cfg, logged, fastDays, tick]);
 
   const mark = async (jamaah) => {
     const e = ask; setAsk(null);

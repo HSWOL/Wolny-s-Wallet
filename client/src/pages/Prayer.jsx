@@ -7,7 +7,7 @@ import { Field, Seg, Empty, Modal } from '../components/ui';
 import { fdate } from '../util';
 import { PushControl } from './Settings';
 import {
-  PRAYERS, TIMES, METHODS, PLACES, MUEZZINS, prayerCfg, ymdIn, addDays, dow, hm, hijri, hijriParts, dayTimes, qibla, status, pname,
+  PRAYERS, TIMES, METHODS, PLACES, MUEZZINS, prayerCfg, isRamadan, ramadanDays, imsak, ymdIn, addDays, dow, hm, hijri, hijriParts, dayTimes, qibla, status, pname,
   countdown, playAdhan, stopSound, onPlaying, speak, beep, distanceKm,
 } from '../prayer';
 
@@ -27,7 +27,7 @@ export default function Prayer() {
   const tab = TABS.includes(sp.get('tab')) ? sp.get('tab') : 'today';
   const go = (x) => { const n = new URLSearchParams(sp); n.set('tab', x); n.delete('ask'); setSp(n, { replace: true }); };
   return (
-    <>
+    <div className="pr-page">
       <div className="page-head"><h1>🕌 {t('prayer')}</h1></div>
       <div className="tabs">{TABS.map((x) => <button key={x} className={tab === x ? 'on' : ''} onClick={() => go(x)}>{ICO[x]} {t('pr_tab_' + x)}</button>)}</div>
       {tab === 'today' && <Today />}
@@ -36,7 +36,7 @@ export default function Prayer() {
       {tab === 'fasting' && <Fasting />}
       {tab === 'qibla' && <QiblaView />}
       {tab === 'settings' && <PrayerSettings />}
-    </>
+    </div>
   );
 }
 
@@ -70,6 +70,20 @@ function Today() {
   const ask = sp.get('ask');
   const load = () => api.get(`/prayer/log?from=${day}&to=${day}`).then((r) => { setLog(Object.fromEntries(r.prayers.map((x) => [x.prayer, x]))); setFast(r.fasts[0] || null); });
   useEffect(() => { load(); }, [day, version]); // eslint-disable-line
+  // answers given from a notification show up here straight away
+  useEffect(() => {
+    const v = () => document.visibilityState === 'visible' && load();
+    const m = (e) => e.data?.type === 'prayer-logged' && load();
+    document.addEventListener('visibilitychange', v);
+    navigator.serviceWorker?.addEventListener('message', m);
+    const i = setInterval(load, 60000);
+    return () => { document.removeEventListener('visibilitychange', v); navigator.serviceWorker?.removeEventListener('message', m); clearInterval(i); };
+  }, [day]); // eslint-disable-line
+  useEffect(() => {
+    if (!ask) return;
+    const id = setTimeout(() => document.getElementById('pr-row-' + ask)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+    return () => clearTimeout(id);
+  }, [ask, log]);
   useEffect(() => {
     if (!cfg.auto_location) return;
     let k = 0; try { k = Number(sessionStorage.getItem('pr_loc') || 0); } catch { /* ignore */ }
@@ -97,19 +111,10 @@ function Today() {
   const next = st.next;
   const hp = hijriParts(day);
   const isFuture = (p) => day > realToday || (day === realToday && T[p] > now);
+  const fastToday = day === realToday && (isRamadan(realToday) || fast?.status === 'fasted');
 
   return (
     <div className="col" style={{ gap: 16 }}>
-      {ask && PRAYERS.includes(ask) && !log?.[ask] && (
-        <div className="card pr-ask">
-          <b>🕌 {t('pr_q_prayed').replace('{p}', pname(ask, sp.get('date') || day, t))}</b>
-          <div className="row wrap" style={{ marginTop: 10 }}>
-            <button className="btn primary" onClick={() => set(ask, 'ontime', 0)}>✅ {t('pr_prayed')}</button>
-            <button className="btn" onClick={() => set(ask, 'ontime', 1)}>🕌 {t('pr_jamaah')}</button>
-            <button className="btn ghost" onClick={() => { sp.delete('ask'); setSp(sp, { replace: true }); }}>{t('pr_not_yet')}</button>
-          </div>
-        </div>
-      )}
       <div className="card hero pr-hero">
         <div className="row between wrap">
           <span className="label">{t('pr_next')}</span>
@@ -119,6 +124,15 @@ function Today() {
           <div className="big">{pname(next.p, next.date, t)} <span className="num" style={{ opacity: 0.85, fontSize: '1.4rem' }}>{hm(next.t, cfg.tz)}</span></div>
           <div className="num" style={{ fontSize: '1.15rem' }}>⏳ {countdown(next.t - now)}</div>
         </>}
+        {fastToday && (() => {
+          const TT = st.times; const before = now < TT.maghrib;
+          return (
+            <div className="pr-fastbar">
+              <span>🌙 {t('pr_imsak')} <b className="num">{hm(imsak(cfg, TT), cfg.tz)}</b></span>
+              <span>🍽️ {t('pr_iftar')} <b className="num">{hm(TT.maghrib, cfg.tz)}</b>{before && now > TT.fajr && <> · ⏳ <span className="num">{countdown(TT.maghrib - now)}</span></>}</span>
+            </div>
+          );
+        })()}
         <div className="small" style={{ opacity: 0.85, marginTop: 6 }}>{fdate(realToday, { weekday: 'long' })} · {hijri(realToday)}</div>
       </div>
 
@@ -144,8 +158,8 @@ function Today() {
           );
           const fut = isFuture(p);
           return (
-            <div key={p} className={`pr-row${cur ? ' cur' : ''}`}>
-              <span className="pr-name">{pname(p, day, t)}{cur && <span className="chip on tiny" style={{ marginInlineStart: 6 }}>{t('pr_now')}</span>}</span>
+            <div key={p} id={'pr-row-' + p} className={`pr-row${cur ? ' cur' : ''}${!fut && !row ? ' pending' : ''}${ask === p && !row ? ' asking' : ''}`}>
+              <span className="pr-name">{pname(p, day, t)}{cur && <span className="chip on tiny" style={{ marginInlineStart: 6 }}>{t('pr_now')}</span>}{!fut && !row && <span className="pr-q tiny">{t('pr_q_short')}</span>}</span>
               <span className="num">{hm(T[p], cfg.tz)}</span>
               <div className="pr-acts">
                 {fut ? <span className="tiny muted">{t('pr_not_in')}</span> : <>
@@ -168,6 +182,7 @@ function Today() {
           <button className={`btn${fast?.status === 'missed' ? ' danger' : ''}`} onClick={() => setFastDay(fast?.status === 'missed' ? null : 'missed')}>❌ {t('pr_not_fasted')}</button>
           {fast && <select className="input" style={{ width: 'auto' }} value={fast.kind} onChange={(e) => setFastDay(fast.status, e.target.value)}>{FAST_KINDS.map((k) => <option key={k} value={k}>{t('fk_' + k)}</option>)}</select>}
         </div>
+        {fast?.status === 'missed' && fast.kind === 'ramadan' && <input className="input" style={{ marginTop: 8 }} defaultValue={fast.reason || ''} placeholder={t('pr_reason_ph')} onBlur={(e) => e.target.value !== (fast.reason || '') && api.put('/fasting', { ...fast, date: day, reason: e.target.value }).then(setFast)} />}
         {fast?.status === 'missed' && ['ramadan', 'nadhr', 'qada'].includes(fast.kind) && <div className="tiny neg" style={{ marginTop: 8 }}>{fast.made_up_at ? `✓ ${t('pr_made_up')} ${fdate(fast.made_up_at)}` : t('pr_fast_owed_hint')}</div>}
       </div>
     </div>
@@ -358,6 +373,7 @@ function Fasting() {
   const [month, setMonth] = useState(today.slice(0, 7));
   const [rows, setRows] = useState({});
   const [edit, setEdit] = useState(null);
+  const [rv, setRv] = useState(0);
   const first = month + '-01';
   const last = addDays(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1, 12)).toISOString().slice(0, 10), -1);
   const load = () => api.get(`/prayer/log?from=${first}&to=${last}`).then((r) => setRows(Object.fromEntries(r.fasts.map((f) => [String(f.date).slice(0, 10), f]))));
@@ -370,9 +386,10 @@ function Fasting() {
   for (let d = first; d <= last; d = addDays(d, 1)) cells.push(d);
   const wk = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(document.documentElement.lang === 'en' ? 'en' : 'ar-EG', { weekday: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 6 + ((firstDay + i) % 7), 12))));
   const list = Object.values(rows);
-  const save = async (body) => { try { await api.put('/fasting', body); setEdit(null); load(); } catch (e) { toastError(e); } };
+  const save = async (body) => { try { await api.put('/fasting', body); setEdit(null); load(); setRv((x) => x + 1); } catch (e) { toastError(e); } };
   return (
     <div className="col" style={{ gap: 16 }}>
+      <RamadanCard key={rv} today={today} onEdit={setEdit} />
       <div className="card row wrap" style={{ gap: 8 }}>
         <span className="chip">🌙 {t('pr_fasted')} <b className="num">{list.filter((f) => f.status === 'fasted').length}</b></span>
         <span className="chip">❌ {t('pr_not_fasted')} <b className="num">{list.filter((f) => f.status === 'missed').length}</b></span>
@@ -413,6 +430,74 @@ function Fasting() {
             {edit.status === 'missed' && <Field label={t('pr_reason')}><input className="input" value={edit.reason} placeholder={t('pr_reason_ph')} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} /></Field>}
           </div>
         </Modal>
+      )}
+    </div>
+  );
+}
+
+// Ramadan at a glance: every day with imsak / iftar and its fast.
+function RamadanCard({ today, onEdit }) {
+  const { toast, toastError, version } = useApp();
+  const cfg = useCfg();
+  const [off, setOff] = useState(0);
+  const [rows, setRows] = useState(null);
+  const [open, setOpen] = useState(() => isRamadan(today) || (hijriParts(today).month === 8));
+  const rd = useMemo(() => ramadanDays(today, off), [today, off]);
+  const from = rd.days[0], to = rd.days[rd.days.length - 1];
+  const load = () => from && api.get(`/prayer/log?from=${from}&to=${to}`).then((r) => setRows(Object.fromEntries(r.fasts.map((f) => [String(f.date).slice(0, 10), f]))));
+  useEffect(() => { load(); }, [from, version]); // eslint-disable-line
+  if (!from) return null;
+  const list = rows ? Object.values(rows) : [];
+  const fasted = list.filter((f) => f.status === 'fasted').length;
+  const missed = list.filter((f) => f.status === 'missed');
+  const owed = missed.filter((f) => !f.made_up_at).length;
+  const past = rd.days.filter((d) => d <= today);
+  const unlogged = past.filter((d) => !rows?.[d]);
+  const inIt = today >= from && today <= to;
+  const dayNo = inIt ? rd.days.indexOf(today) + 1 : 0;
+  const fillAll = async () => {
+    try { for (const d of unlogged) await api.put('/fasting', { date: d, status: 'fasted', kind: 'ramadan' }); toast(`✓ ${unlogged.length}`); load(); } catch (e) { toastError(e); }
+  };
+  const quick = async (d, status_) => {
+    try { const cur = rows?.[d]; await api.put('/fasting', { date: d, status: cur?.status === status_ ? null : status_, kind: 'ramadan', reason: cur?.reason || null }); load(); } catch (e) { toastError(e); }
+  };
+  return (
+    <div className="card pr-ramadan">
+      <div className="card-head">
+        <button className="btn ghost icon" onClick={() => setOff(off - 1)}>{document.dir === 'rtl' ? '→' : '←'}</button>
+        <div style={{ textAlign: 'center' }} className="clickable" onClick={() => setOpen(!open)}>
+          <h3>🌙 {t('pr_ramadan')} {rd.year} {open ? '▴' : '▾'}</h3>
+          <div className="tiny muted">{fdate(from)} – {fdate(to)}{inIt ? ` · ${t('pr_day_n').replace('{n}', dayNo)}` : today < from ? ` · ${t('pr_starts_in').replace('{n}', Math.round((new Date(from) - new Date(today)) / 86400000))}` : ''}</div>
+        </div>
+        <button className="btn ghost icon" disabled={off >= 1} onClick={() => setOff(off + 1)}>{document.dir === 'rtl' ? '←' : '→'}</button>
+      </div>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <span className="chip">✅ {t('pr_fasted')} <b className="num">{fasted}/{rd.days.length}</b></span>
+        <span className="chip">❌ {t('pr_not_fasted')} <b className="num">{missed.length}</b></span>
+        {owed > 0 && <span className="chip" style={{ color: 'var(--neg)' }}>⏳ {t('pr_fasts_owed')} <b className="num">{owed}</b></span>}
+        {unlogged.length > 0 && <button className="btn sm" onClick={fillAll}>✓ {t('pr_fill_fasted').replace('{n}', unlogged.length)}</button>}
+      </div>
+      {open && (
+        <div className="pr-rm-list">
+          <div className="pr-rm-row head"><span>{t('pr_day')}</span><span>{t('pr_imsak')}</span><span>{t('pr_iftar')}</span><span /></div>
+          {rd.days.map((d, i) => {
+            const T = dayTimes(cfg, d); const f = rows?.[d]; const fut = d > today;
+            return (
+              <div key={d} className={`pr-rm-row${d === today ? ' today' : ''}`}>
+                <span className="small"><b className="num">{i + 1}</b> · {fdate(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                <span className="num small">{hm(imsak(cfg, T), cfg.tz)}</span>
+                <span className="num small">{hm(T.maghrib, cfg.tz)}</span>
+                <span className="pr-acts">
+                  {fut ? <span className="tiny muted">—</span> : <>
+                    <button className={`pr-btn ontime${f?.status === 'fasted' ? ' on' : ''}`} onClick={() => quick(d, 'fasted')}>✅</button>
+                    <button className={`pr-btn missed${f?.status === 'missed' ? ' on' : ''}`} onClick={() => quick(d, 'missed')}>❌</button>
+                    {f?.status === 'missed' && <button className="pr-btn" title={t('pr_reason')} onClick={() => onEdit({ date: d, status: 'missed', kind: 'ramadan', reason: f.reason || '', exists: true })}>✎</button>}
+                  </>}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -579,8 +664,19 @@ function PrayerSettings() {
           <label className="check"><input type="checkbox" checked={!!n.ask_before_next} onChange={(e) => setN({ ask_before_next: e.target.checked })} />{t('pr_ask_before_next')}</label>
           <input type="number" min="5" max="120" className="input" style={{ width: 80 }} value={n.ask_before_next_min} onChange={(e) => setN({ ask_before_next_min: Number(e.target.value) })} /><span className="small">{t('pr_minutes')}</span>
         </div>
+        <Field label={t('pr_checkin_sound')}><select className="input" value={n.checkin_sound || 'none'} onChange={(e) => setN({ checkin_sound: e.target.value })}>{['none', 'beep', 'tts'].map((x) => <option key={x} value={x}>{t('ps_' + x)}</option>)}</select></Field>
         <div className="tiny muted">{t('pr_checkin_hint')}</div>
         <div className="row wrap"><button className="btn sm" onClick={() => api.post('/prayer/test').then(() => toast(t('pr_test_sent'))).catch(toastError)}>🧪 {t('pr_test')}</button></div>
+      </div>
+      <div className="card col" style={{ gap: 14 }}>
+        <h3>🌙 {t('pr_ramadan_alerts')}</h3>
+        <div className="row wrap">
+          <label className="check"><input type="checkbox" checked={!!c.ramadan.suhoor_alert} onChange={(e) => setC({ ...c, ramadan: { ...c.ramadan, suhoor_alert: e.target.checked } })} />{t('pr_suhoor_alert')}</label>
+          <input type="number" min="5" max="180" className="input" style={{ width: 80 }} value={c.ramadan.suhoor_before} onChange={(e) => setC({ ...c, ramadan: { ...c.ramadan, suhoor_before: Number(e.target.value) } })} /><span className="small">{t('pr_min_before_fajr')}</span>
+        </div>
+        <label className="check"><input type="checkbox" checked={!!c.ramadan.iftar_alert} onChange={(e) => setC({ ...c, ramadan: { ...c.ramadan, iftar_alert: e.target.checked } })} />{t('pr_iftar_alert')}</label>
+        <div className="row wrap"><span className="small">{t('pr_imsak_min')}</span><input type="number" min="0" max="30" className="input" style={{ width: 80 }} value={c.ramadan.imsak_min} onChange={(e) => setC({ ...c, ramadan: { ...c.ramadan, imsak_min: Number(e.target.value) } })} /><span className="small">{t('pr_minutes')}</span></div>
+        <label className="check"><input type="checkbox" checked={!!c.ramadan.on_fast_days} onChange={(e) => setC({ ...c, ramadan: { ...c.ramadan, on_fast_days: e.target.checked } })} />{t('pr_on_fast_days')}</label>
       </div>
       <div className="pr-savebar"><button className="btn primary" onClick={save}>💾 {t('save')}</button></div>
     </div>
@@ -596,7 +692,7 @@ export function NextPrayerCard() {
   const st = status(cfg, now);
   if (!st.next) return null;
   return (
-    <div className="card clickable row between" onClick={() => nav('/prayer')}>
+    <div className="card clickable row between pr-page" onClick={() => nav('/prayer')}>
       <div className="row"><span style={{ fontSize: '1.6rem' }}>🕌</span><div><div className="small muted">{t('pr_next')}</div><b>{pname(st.next.p, st.next.date, t)} · <span className="num">{hm(st.next.t, cfg.tz)}</span></b></div></div>
       <span className="chip num">⏳ {countdown(st.next.t - now).replace(/:\d\d$/, '')}</span>
     </div>

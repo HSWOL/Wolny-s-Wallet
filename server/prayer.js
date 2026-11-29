@@ -20,7 +20,9 @@ const DEFAULT = {
     muezzin: 1, fajr_muezzin: 1, volume: 0.9,
     checkin: true, checkin_every: 30, checkin_max: 3,
     ask_before_next: true, ask_before_next_min: 20,
+    checkin_sound: 'none', // none (notification only) | beep | tts — only while the app is open
   },
+  ramadan: { suhoor_alert: true, suhoor_before: 45, iftar_alert: true, imsak_min: 10, on_fast_days: true },
 };
 
 function merge(def, cur) {
@@ -77,13 +79,21 @@ function hm(date, tz, lang) {
 }
 
 // All alert events of one local day.
-function dayEvents(cfg, ymd, logged) {
+function hijriMonth(ymd) {
+  try { return Number(new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { month: 'numeric', timeZone: 'UTC' }).format(new Date(ymd + 'T12:00:00Z'))); } catch { return 0; }
+}
+function dayEvents(cfg, ymd, logged, fastDays = new Set()) {
   const n = cfg.notify;
   const T = dayTimes(cfg, ymd);
   const nextFajr = dayTimes(cfg, addDays(ymd, 1)).fajr;
   const end = { fajr: T.sunrise, dhuhr: T.asr, asr: T.maghrib, maghrib: T.isha, isha: nextFajr };
   const nextOf = { fajr: 'sunrise', dhuhr: 'asr', asr: 'maghrib', maghrib: 'isha', isha: 'fajr' };
   const ev = [];
+  const r = cfg.ramadan || {};
+  if (hijriMonth(ymd) === 9 || (r.on_fast_days && fastDays.has(ymd))) {
+    if (r.suhoor_alert && Number(r.suhoor_before) > 0) ev.push({ kind: 'suhoor', p: 'fajr', at: T.fajr.getTime() - Number(r.suhoor_before) * 60000, mins: Number(r.suhoor_before), time: T.fajr });
+    if (r.iftar_alert) ev.push({ kind: 'iftar', p: 'maghrib', at: T.maghrib.getTime(), time: T.maghrib });
+  }
   for (const p of PRAYERS) {
     if (n.prayers?.[p] === false) continue;
     const t = T[p].getTime();
@@ -109,6 +119,11 @@ function text(lang, e, ymd, cfg) {
   const name = pname(lang, e.p, ymd);
   const tm = hm(e.time, cfg.tz, lang);
   const ar = lang !== 'en';
+  if (e.kind === 'suhoor') {
+    const im = hm(new Date(e.time.getTime() - Number(cfg.ramadan?.imsak_min ?? 10) * 60000), cfg.tz, lang);
+    return ar ? [`🌙 السحور: فاضل ${e.mins} دقيقة على الفجر`, `الإمساك ${im} • الفجر ${tm}`] : [`🌙 Suhoor: ${e.mins} min to Fajr`, `Imsak ${im} • Fajr ${tm}`];
+  }
+  if (e.kind === 'iftar') return ar ? ['🌙 حان موعد الإفطار', `المغرب ${tm} • تقبّل الله صيامك`] : ['🌙 Time to break your fast', `Maghrib ${tm}`];
   if (e.kind === 'before') return ar ? [`فاضل ${e.mins} دقيقة على ${name}`, `${name} الساعة ${tm}`] : [`${name} in ${e.mins} min`, `${name} at ${tm}`];
   if (e.kind === 'at') return ar ? [`حان الآن موعد أذان ${name}`, `${tm} • ${cfg.place || ''}`.trim()] : [`It's time for ${name}`, `${tm} • ${cfg.place || ''}`.trim()];
   if (e.kind === 'checkin') return ar ? [`صليت ${name}؟`, `الأذان كان الساعة ${tm}. علّمها لو صليتها.`] : [`Did you pray ${name}?`, `Adhan was at ${tm}. Mark it when you pray.`];
@@ -129,9 +144,11 @@ async function tick() {
     const days = [addDays(today, -1), today];
     const rows = await q('SELECT date, prayer FROM prayer_log WHERE date IN (?,?)', days);
     const logged = new Set(rows.map((r) => `${String(r.date).slice(0, 10)}|${r.prayer}`));
+    const fr = await q("SELECT date FROM fasting_log WHERE status='fasted' AND date IN (?,?)", days);
+    const fastDays = new Set(fr.map((r) => String(r.date).slice(0, 10)));
     const { sendPush } = require('./notify');
     for (const d of days) {
-      for (const e of dayEvents(cfg, d, logged)) {
+      for (const e of dayEvents(cfg, d, logged, fastDays)) {
         if (now < e.at || now - e.at > 5 * 60000) continue;
         const key = `pr-${e.kind}-${d}-${e.p}-${e.k || 0}`;
         const r = await q('INSERT IGNORE INTO prayer_sent (k) VALUES (?)', [key]);

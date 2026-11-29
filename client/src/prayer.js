@@ -22,8 +22,9 @@ export const DEFAULT = {
   notify: {
     enabled: true, prayers: { fajr: true, dhuhr: true, asr: true, maghrib: true, isha: true },
     before: { fajr: 15, dhuhr: 10, asr: 10, maghrib: 10, isha: 10 }, at_time: true, at_sound: 'adhan', before_sound: 'tts',
-    muezzin: 1, fajr_muezzin: 1, volume: 0.9, checkin: true, checkin_every: 30, checkin_max: 3, ask_before_next: true, ask_before_next_min: 20,
+    muezzin: 1, fajr_muezzin: 1, volume: 0.9, checkin: true, checkin_every: 30, checkin_max: 3, ask_before_next: true, ask_before_next_min: 20, checkin_sound: 'none',
   },
+  ramadan: { suhoor_alert: true, suhoor_before: 45, iftar_alert: true, imsak_min: 10, on_fast_days: true },
 };
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 function merge(def, cur) {
@@ -49,12 +50,34 @@ export function hm(date, tz) {
 export function hijri(ymd, opts = { day: 'numeric', month: 'long', year: 'numeric' }) {
   try { return new Intl.DateTimeFormat((getLang() === 'en' ? 'en' : 'ar') + '-u-ca-islamic-umalqura', { ...opts, timeZone: 'UTC' }).format(new Date(ymd + 'T12:00:00Z')); } catch { return ''; }
 }
+const hcache = new Map();
+let hfmt = null;
 export function hijriParts(ymd) {
+  if (hcache.has(ymd)) return hcache.get(ymd);
+  let r = { year: 0, month: 0, day: 0 };
   try {
-    const parts = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'numeric', timeZone: 'UTC' }).formatToParts(new Date(ymd + 'T12:00:00Z'));
-    return { month: Number(parts.find((p) => p.type === 'month')?.value), day: Number(parts.find((p) => p.type === 'day')?.value) };
-  } catch { return { month: 0, day: 0 }; }
+    hfmt ||= new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const parts = hfmt.formatToParts(new Date(ymd + 'T12:00:00Z'));
+    const g = (k) => Number(parts.find((p) => p.type === k)?.value);
+    r = { year: g('year') || parseInt(parts.find((p) => p.type === 'relatedYear' || p.type === 'era')?.value, 10) || 0, month: g('month'), day: g('day') };
+  } catch { /* ignore */ }
+  hcache.set(ymd, r);
+  return r;
 }
+export const isRamadan = (ymd) => hijriParts(ymd).month === 9;
+// Gregorian days of Ramadan for the Hijri year that is current (or the next one when it has passed).
+export function ramadanDays(today, offsetYears = 0) {
+  const h = hijriParts(today);
+  const year = (h.month > 9 ? h.year + 1 : h.year) + offsetYears;
+  const out = [];
+  const approx = (year - h.year) * 354 + (9 - h.month) * 29.5 - h.day;
+  for (let i = Math.round(approx) - 20; i < Math.round(approx) + 50; i++) {
+    const d = addDays(today, i); const x = hijriParts(d);
+    if (x.year === year && x.month === 9) out.push(d);
+  }
+  return { year, days: out };
+}
+export const imsak = (cfg, T) => new Date(T.fajr.getTime() - Number(cfg.ramadan?.imsak_min ?? 10) * 60000);
 
 // ---------- calculation ----------
 function params(cfg) {
@@ -174,15 +197,17 @@ export function alertSound(cfg, kind, p, ymd, t, mins) {
     if (s === 'beep') return beep({ volume: vol });
     return;
   }
-  const s = n.before_sound;
+  if (kind === 'iftar') return; // the maghrib adhan covers it
+  const s = kind === 'checkin' || kind === 'ask' ? (n.checkin_sound || 'none') : n.before_sound;
   if (s === 'none') return;
   if (s === 'beep') return beep({ volume: vol });
   if (kind === 'before') return speak(t('pr_say_before').replace('{m}', mins).replace('{p}', name), { volume: vol });
+  if (kind === 'suhoor') return speak(t('pr_say_suhoor').replace('{m}', mins), { volume: vol });
   return speak(t('pr_say_ask').replace('{p}', name), { volume: vol });
 }
 
 // Alerts due in the next hours, computed like the server does.
-export function upcomingEvents(cfg, logged, now = Date.now()) {
+export function upcomingEvents(cfg, logged, now = Date.now(), fastDays = new Set()) {
   const n = cfg.notify;
   if (!n.enabled) return [];
   const today = ymdIn(new Date(now), cfg.tz);
@@ -191,6 +216,11 @@ export function upcomingEvents(cfg, logged, now = Date.now()) {
     const T = dayTimes(cfg, d);
     const nextFajr = dayTimes(cfg, addDays(d, 1)).fajr;
     const end = { fajr: T.sunrise, dhuhr: T.asr, asr: T.maghrib, maghrib: T.isha, isha: nextFajr };
+    const r = cfg.ramadan || {};
+    if (isRamadan(d) || (r.on_fast_days && fastDays.has(d))) {
+      if (r.suhoor_alert && Number(r.suhoor_before) > 0) out.push({ kind: 'suhoor', p: 'fajr', d, at: T.fajr.getTime() - Number(r.suhoor_before) * 60000, mins: Number(r.suhoor_before) });
+      if (r.iftar_alert) out.push({ kind: 'iftar', p: 'maghrib', d, at: T.maghrib.getTime() });
+    }
     for (const p of PRAYERS) {
       if (n.prayers?.[p] === false) continue;
       const t = T[p].getTime();

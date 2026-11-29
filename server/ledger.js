@@ -1,10 +1,11 @@
 // Core accounting logic. Everything balances from transactions; nothing is stored redundantly.
 const { q } = require('./db');
 
-const SEND_TYPES = ['expense', 'transfer', 'lend', 'repay_out', 'invest_in'];
-const RECEIVE_TYPES = ['income', 'borrow', 'repay_in', 'invest_out'];
+const SEND_TYPES = ['expense', 'transfer', 'lend', 'repay_out', 'invest_in', 'save_in'];
+const RECEIVE_TYPES = ['income', 'borrow', 'repay_in', 'invest_out', 'save_out'];
 const PERSON_TYPES = ['lend', 'borrow', 'repay_in', 'repay_out'];
-const TYPES = ['expense', 'income', 'transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'invest_out'];
+const TYPES = ['expense', 'income', 'transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'invest_out', 'save_in', 'save_out'];
+const SAVE_TYPES = ['save_in', 'save_out'];
 
 const n = (v) => Number(v || 0);
 const r2 = (v) => Math.round(n(v) * 100) / 100;
@@ -24,7 +25,7 @@ function rateOf(settings, code) {
 
 async function loadAll({ includeDeleted = false } = {}) {
   const del = includeDeleted ? '' : 'WHERE deleted_at IS NULL';
-  const [settings, wallets, people, categories, investments, tags, txs, splits, ttags, atts, vals] = await Promise.all([
+  const [settings, wallets, people, categories, investments, tags, txs, splits, ttags, atts, vals, savings] = await Promise.all([
     getSettings(),
     q(`SELECT * FROM wallets ${del} ORDER BY sort, id`),
     q(`SELECT * FROM people ${del} ORDER BY name`),
@@ -36,6 +37,7 @@ async function loadAll({ includeDeleted = false } = {}) {
     q('SELECT * FROM transaction_tags'),
     q('SELECT transaction_id, COUNT(*) c FROM attachments GROUP BY transaction_id'),
     q('SELECT * FROM investment_valuations ORDER BY date, id'),
+    q(`SELECT * FROM savings ${del} ORDER BY archived, id`),
   ]);
   const splitMap = {};
   for (const s of splits) (splitMap[s.transaction_id] ||= []).push(s);
@@ -49,14 +51,14 @@ async function loadAll({ includeDeleted = false } = {}) {
     t.attachments = attMap[t.id] || 0;
   }
   annotatePersonBalances(txs);
-  return { settings, wallets, people, categories, investments, tags, txs, valuations: vals };
+  return { settings, wallets, people, categories, investments, tags, txs, valuations: vals, savings };
 }
 
 // Effects of one transaction.
 // wallets: native currency deltas per wallet id. person/capital: base-currency deltas.
 // income/expense: base-currency report items.
 function effects(t) {
-  const e = { wallets: {}, person: 0, capital: 0, income: [], expense: [], other: [] };
+  const e = { wallets: {}, person: 0, capital: 0, savings: 0, income: [], expense: [], other: [] };
   const rate = n(t.rate) || 1;
   const amt = n(t.amount);
   const fee = n(t.fee);
@@ -105,6 +107,8 @@ function effects(t) {
     case 'repay_in': e.person -= amt * rate; break;
     case 'invest_in': e.capital += amt * rate; break;
     case 'invest_out': e.capital -= amt * rate; break;
+    case 'save_in': e.savings += amt * rate; break;
+    case 'save_out': e.savings -= amt * rate; break;
     case 'income':
       if (t.income_target === 'capital') e.capital += amt * rate;
       if (t.income_target === 'receivable') e.person += amt * rate;
@@ -124,6 +128,7 @@ function effects(t) {
 // investment, codes) are never counted as spending: they go to e.other instead of e.expense.
 function costKind(t) {
   if (PERSON_TYPES.includes(t.type)) return 'debt';
+  if (SAVE_TYPES.includes(t.type)) return 'saving';
   if (t.type === 'invest_in' || t.type === 'invest_out' || t.investment_id || t.code_id) return 'investment';
   return null;
 }
@@ -230,6 +235,44 @@ function investmentStats(ctx, { from = null, to = null } = {}) {
   return out;
 }
 
+// Price of one unit of a savings vault in base currency (gram for metals, 1 unit of currency, 1 for cash/certificates).
+function unitPrice(ctx, s) {
+  const P = require('./prices').derived(ctx.settings);
+  if (s.kind === 'gold') return P['gold' + (s.karat || 21)] || 0;
+  if (s.kind === 'silver') return P.silver || 0;
+  if (s.kind === 'fx') return rateOf(ctx.settings, s.currency);
+  return 1;
+}
+function savingsStats(ctx, { asOf = null } = {}) {
+  const out = {};
+  for (const s of ctx.savings || []) out[s.id] = { quantity: 0, cost: 0, deposited: 0, withdrawn: 0, count: 0 };
+  const sorted = ctx.txs.filter((t) => t.savings_id && SAVE_TYPES.includes(t.type) && (!asOf || t.date <= asOf)).sort(chrono);
+  for (const t of sorted) {
+    const st = out[t.savings_id];
+    if (!st) continue;
+    const money = n(t.amount) * (n(t.rate) || 1);
+    const sv = (ctx.savings || []).find((x) => x.id === t.savings_id);
+    const qty = sv && ['cash', 'certificate'].includes(sv.kind) ? n(t.amount) : n(t.quantity);
+    st.count++;
+    if (t.type === 'save_in') { st.quantity += qty; st.cost += money + n(t.fee) * (n(t.rate) || 1); st.deposited += money; }
+    else {
+      const share = st.quantity > 0 ? Math.min(1, qty / st.quantity) : 0;
+      st.cost -= st.cost * share; st.quantity -= qty; st.withdrawn += money;
+    }
+  }
+  for (const s of ctx.savings || []) {
+    const st = out[s.id];
+    st.unit_price = r2(unitPrice(ctx, s));
+    st.value = r2(st.quantity * st.unit_price);
+    st.quantity = Math.round(st.quantity * 10000) / 10000;
+    st.cost = r2(st.cost);
+    st.avg_cost = st.quantity > 0 ? r2(st.cost / st.quantity) : 0;
+    st.pl = r2(st.value - st.cost);
+    st.pl_pct = st.cost > 0 ? r2((st.pl / st.cost) * 100) : null;
+  }
+  return out;
+}
+
 function netWorth(ctx, { asOf = null, config = null } = {}) {
   const wb = walletBalances(ctx, { asOf });
   const pb = personBalances(ctx, { asOf });
@@ -245,14 +288,18 @@ function netWorth(ctx, { asOf = null, config = null } = {}) {
   for (const v of Object.values(pb)) { if (v > 0) receivables += v; else payables += -v; }
   let investments = 0;
   for (const i of ctx.investments) if (i.status !== 'closed') investments += inv[i.id].current_value;
-  const full = cash + investments + receivables - payables;
+  let savings = 0;
+  const ss = savingsStats(ctx, { asOf });
+  for (const s of ctx.savings || []) savings += ss[s.id].value;
+  const full = cash + investments + savings + receivables - payables;
   let headline = cash;
   if (config) {
     if (config.include_investments) headline += investments;
+    if (config.include_savings) headline += savings;
     if (config.include_receivables) headline += receivables;
     if (config.include_payables) headline -= payables;
   }
-  return { cash: r2(cash), investments: r2(investments), receivables: r2(receivables), payables: r2(payables), net_worth: r2(full), headline: r2(headline) };
+  return { cash: r2(cash), investments: r2(investments), savings: r2(savings), receivables: r2(receivables), payables: r2(payables), net_worth: r2(full), headline: r2(headline) };
 }
 
 // Descendant ids of a category, including itself
@@ -278,6 +325,7 @@ function filterTxs(ctx, f = {}) {
   const walletIds = arr(f.wallet_id);
   const personIds = arr(f.person_id);
   const pmIds = arr(f.payment_method_id);
+  const saveIds = arr(f.savings_id);
   const idList = arr(f.ids);
   const invIds = arr(f.investment_id);
   const tagIds = arr(f.tag_id);
@@ -303,6 +351,7 @@ function filterTxs(ctx, f = {}) {
     }
     if (personIds.length && !personIds.includes(t.person_id)) return false;
     if (pmIds.length && !pmIds.includes(t.payment_method_id)) return false;
+    if (saveIds.length && !saveIds.includes(t.savings_id)) return false;
     if (invIds.length && !invIds.includes(t.investment_id)) return false;
     if (catIds) {
       const cs = [t.category_id, ...t.splits.map((s) => s.category_id)];
@@ -378,4 +427,4 @@ function addPeriod(dateStr, freq, every = 1) {
   return d.toISOString().slice(0, 10);
 }
 
-module.exports = { TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, personBalanceBefore, chrono, addPeriod, n, r2 };
+module.exports = { SAVE_TYPES, savingsStats, unitPrice, TYPES, SEND_TYPES, RECEIVE_TYPES, PERSON_TYPES, getSettings, rateOf, loadAll, effects, walletBalances, personBalances, investmentStats, netWorth, filterTxs, categoryTree, today, nowTime, personBalanceBefore, chrono, addPeriod, n, r2 };

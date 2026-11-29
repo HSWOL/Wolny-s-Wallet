@@ -64,6 +64,7 @@ app.listen(port, () => console.log(`Wolny's Wallet on :${port}`));
     ready = true; bootError = null;
     startScheduler();
     require('./gdrive').startGdriveScheduler(require('./api').buildBackup);
+    require('./prices').startPriceScheduler();
     console.log('DB ready');
   } catch (e) {
     console.error('DB boot failed', e.message);

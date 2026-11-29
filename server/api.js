@@ -23,7 +23,7 @@ async function audit(entity, id, action, before, after, summary = null) {
 // ---------- auth ----------
 r.post('/auth/login', wrap(auth.login));
 r.post('/auth/logout', auth.logout);
-r.get('/health', (req, res) => res.json({ ok: true }));
+r.get('/health', wrap(async (req, res) => { const p = await require('./prices').getRaw().catch(() => ({})); res.json({ ok: true, prices: { status: p.status || null, updated_at: p.updated_at || null } }); }));
 r.use(wrap(auth.requireAuth));
 r.get('/auth/me', (req, res) => res.json(req.user));
 r.post('/auth/password', wrap(auth.changePassword));
@@ -77,6 +77,8 @@ r.get('/bootstrap', wrap(async (req, res) => {
     tags: ctx.tags.map((t) => ({ ...t, tx_count: counts.tx.tag?.[t.id] || 0 })),
     marketers: await q('SELECT * FROM marketers WHERE deleted_at IS NULL ORDER BY active DESC, name'),
     payment_methods: await q('SELECT * FROM payment_methods WHERE deleted_at IS NULL ORDER BY sort, id'),
+    savings: (() => { const ss = L.savingsStats(ctx); return ctx.savings.map((x) => ({ ...x, ...ss[x.id] })); })(),
+    prices: require('./prices').derived(ctx.settings),
     badges: { notifications: unread.c, recurring: dueRec.c, codes: pendingCodes.c, duplicates: dups.length },
     today: L.today(),
   });
@@ -89,7 +91,8 @@ const ENTITIES = {
   categories: ['name', 'kind', 'parent_id', 'color', 'monthly_budget', 'notes'],
   tags: ['name', 'color'],
   investments: ['name', 'type', 'currency', 'start_date', 'status', 'notes'],
-  goals: ['name', 'target', 'saved', 'wallet_id', 'deadline', 'notes'],
+  savings: ['name', 'kind', 'currency', 'karat', 'rate_pct', 'maturity_date', 'color', 'notes', 'archived'],
+  goals: ['name', 'target', 'saved', 'wallet_id', 'savings_id', 'deadline', 'notes'],
   marketers: ['name', 'phone', 'active', 'notes'],
   payment_methods: ['name', 'active', 'sort'],
   recurring: ['name', 'type', 'amount', 'wallet_id', 'category_id', 'person_id', 'investment_id', 'frequency', 'every_n', 'next_due', 'remind_days_before', 'notify', 'active', 'notes'],
@@ -217,7 +220,10 @@ async function validateTx(body, settings) {
   t.to_amount = t.type === 'transfer' ? num(body.to_amount) : null;
   t.person_id = num(body.person_id);
   t.category_id = ['expense', 'income'].includes(t.type) ? num(body.category_id) : null;
-  t.investment_id = num(body.investment_id);
+  t.investment_id = L.SAVE_TYPES.includes(t.type) ? null : num(body.investment_id);
+  t.savings_id = L.SAVE_TYPES.includes(t.type) ? num(body.savings_id) : null;
+  t.quantity = L.SAVE_TYPES.includes(t.type) && body.quantity !== '' && body.quantity !== null && body.quantity !== undefined ? Number(body.quantity) : null;
+  if (L.SAVE_TYPES.includes(t.type) && !t.savings_id) return { error: 'savings_required' };
   t.income_target = t.type === 'income' ? (body.income_target || 'wallet') : null;
   t.fee = Number(body.fee || 0);
   t.fee_mode = t.fee ? (L.PERSON_TYPES.includes(t.type) ? (body.fee_mode || 'debt') : 'wallet') : null;
@@ -262,7 +268,7 @@ async function validateTx(body, settings) {
   return { t, splits: t.is_split ? splits : [], tagIds };
 }
 
-const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time'];
+const TX_FIELDS = ['type', 'date', 'amount', 'currency', 'rate', 'wallet_id', 'to_wallet_id', 'to_amount', 'funding_wallet_id', 'funding_fee', 'person_id', 'category_id', 'investment_id', 'income_target', 'fee', 'fee_mode', 'reference_no', 'notes', 'due_date', 'recurring_id', 'code_id', 'is_split', 'payment_method_id', 'time', 'savings_id', 'quantity'];
 
 async function saveTx(cq, id, v) {
   const { t, splits, tagIds } = v;
@@ -537,7 +543,8 @@ r.get('/dashboard', wrap(async (req, res) => {
   const recurring = await q('SELECT * FROM recurring WHERE deleted_at IS NULL AND active=1 AND DATE_SUB(next_due, INTERVAL remind_days_before DAY) <= ? ORDER BY next_due', [today]);
   const goals = await q('SELECT * FROM goals WHERE deleted_at IS NULL ORDER BY deadline IS NULL, deadline');
   const wb = L.walletBalances(ctx);
-  for (const g of goals) if (g.wallet_id) g.saved = wb[g.wallet_id] ?? g.saved;
+  const ssv = L.savingsStats(ctx);
+  for (const g of goals) { if (g.savings_id && ssv[g.savings_id]) g.saved = ssv[g.savings_id].value; else if (g.wallet_id) g.saved = wb[g.wallet_id] ?? g.saved; }
   const upcomingDebts = ctx.txs.filter((t) => t.due_date && ['lend', 'borrow'].includes(t.type) && t.due_date <= L.addPeriod(today, 'daily', 14)).slice(0, 10);
   res.json({
     networth: nw,
@@ -582,7 +589,7 @@ r.post('/push/test', wrap(async (req, res) => {
 }));
 
 // ---------- trash ----------
-const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name', payment_methods: 'name' };
+const TRASH = { transactions: "CONCAT(type, ' ', amount)", wallets: 'name', people: 'name', categories: 'name', tags: 'name', investments: 'name', goals: 'name', recurring: 'name', codes: 'code', marketers: 'name', payment_methods: 'name', savings: 'name' };
 r.get('/trash', wrap(async (req, res) => {
   const out = [];
   for (const [entity, label] of Object.entries(TRASH)) {
@@ -647,6 +654,12 @@ r.get('/audit', wrap(async (req, res) => {
   res.json(await q(`SELECT * FROM audit_log ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ${limit}`, params));
 }));
 
+// ---------- market prices ----------
+const prices = require('./prices');
+r.get('/prices', wrap(async (req, res) => res.json(prices.derived(await L.getSettings()))));
+r.post('/prices/refresh', wrap(async (req, res) => { await prices.refresh(); res.json(prices.derived(await L.getSettings())); }));
+r.put('/prices', wrap(async (req, res) => { await prices.update(req.body || {}); await audit('settings', null, 'update', null, req.body, 'prices'); res.json(prices.derived(await L.getSettings())); }));
+
 // ---------- Google Drive backup ----------
 const gdrive = require('./gdrive');
 r.get('/gdrive', wrap(async (req, res) => res.json({ ...gdrive.publicStatus(await gdrive.getCfg()), redirect_uri: gdrive.redirectUri(req) })));
@@ -676,7 +689,7 @@ r.post('/gdrive/disconnect', wrap(async (req, res) => {
 }));
 
 // ---------- backup ----------
-const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'goals', 'duplicate_reviews'];
+const BACKUP_TABLES = ['settings', 'wallets', 'categories', 'tags', 'people', 'investments', 'investment_valuations', 'transactions', 'transaction_splits', 'transaction_tags', 'recurring', 'codes', 'marketers', 'payment_methods', 'savings', 'goals', 'duplicate_reviews'];
 const SECRET_KEYS = ['jwt_secret', 'vapid', 'gdrive'];
 async function buildBackup({ attachments = false } = {}) {
   const data = { app: 'wolnys-wallet', version: 1, created_at: new Date().toISOString(), tables: {} };

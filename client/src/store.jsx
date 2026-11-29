@@ -83,7 +83,7 @@ export function AppProvider({ children }) {
   const maps = useMemo(() => {
     if (!data) return {};
     const m = (arr) => Object.fromEntries(arr.map((x) => [x.id, x]));
-    return { wallets: m(data.wallets), people: m(data.people), categories: m(data.categories), investments: m(data.investments), tags: m(data.tags), payment_methods: m(data.payment_methods || []) };
+    return { wallets: m(data.wallets), people: m(data.people), categories: m(data.categories), investments: m(data.investments), tags: m(data.tags), payment_methods: m(data.payment_methods || []), savings: m(data.savings || []) };
   }, [data]);
 
   const value = {

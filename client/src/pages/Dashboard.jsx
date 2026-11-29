@@ -32,6 +32,7 @@ export default function Dashboard() {
           <div className="chips">
             <span className="chip">{t('wallets')}: {cfg.wallets === 'all' || !cfg.wallets ? t('all') : cfg.wallets.length}</span>
             {cfg.include_investments && <span className="chip">+ {t('investments')}</span>}
+            {cfg.include_savings && <span className="chip">+ {t('savings')}</span>}
             {cfg.include_receivables && <span className="chip">+ {t('receivables')}</span>}
             {cfg.include_payables && <span className="chip">− {t('payables')}</span>}
           </div>
@@ -42,6 +43,7 @@ export default function Dashboard() {
           <div className="col small" style={{ gap: 3, marginTop: 6 }}>
             <div className="row between clickable" onClick={() => nav('/wallets')}><span className="muted">{t('cash')}</span><Money v={nw.cash} /></div>
             <div className="row between clickable" onClick={() => nav('/investments')}><span className="muted">{t('investments')}</span><Money v={nw.investments} /></div>
+            {(nw.savings > 0 || (data.savings || []).length > 0) && <div className="row between clickable" onClick={() => nav('/savings')}><span className="muted">{t('savings')}</span><Money v={nw.savings || 0} /></div>}
             <div className="row between clickable" onClick={() => nav('/people')}><span className="muted">{t('receivables')}</span><Money v={nw.receivables} cls="pos" /></div>
             <div className="row between clickable" onClick={() => nav('/people')}><span className="muted">{t('payables')}</span><Money v={-nw.payables} /></div>
           </div>

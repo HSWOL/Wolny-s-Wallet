@@ -186,6 +186,7 @@ function DashboardSettings() {
         <span className="tiny muted">{t('all_wallets_hint')}</span>
       </Field>
       <label className="check"><input type="checkbox" checked={!!cfg.include_investments} onChange={(e) => setCfg({ ...cfg, include_investments: e.target.checked })} />{t('include_investments')}</label>
+      <label className="check"><input type="checkbox" checked={!!cfg.include_savings} onChange={(e) => setCfg({ ...cfg, include_savings: e.target.checked })} />{t('include_savings')}</label>
       <label className="check"><input type="checkbox" checked={!!cfg.include_receivables} onChange={(e) => setCfg({ ...cfg, include_receivables: e.target.checked })} />{t('include_receivables')}</label>
       <label className="check"><input type="checkbox" checked={!!cfg.include_payables} onChange={(e) => setCfg({ ...cfg, include_payables: e.target.checked })} />{t('include_payables')}</label>
       <SaveBar onSave={save} />

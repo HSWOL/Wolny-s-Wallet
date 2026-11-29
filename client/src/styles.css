@@ -126,7 +126,7 @@ html[dir='rtl'] input[type='number'].input { text-align: right; }
 .tx .meta { color: var(--muted); font-size: .8rem; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tx .amt { font-weight: 700; text-align: end; white-space: nowrap; }
 .ic.expense { background: var(--neg-soft); color: var(--neg); } .ic.income { background: var(--pos-soft); color: var(--pos); }
-.ic.transfer { background: var(--info-soft); color: var(--info); } .ic.debt { background: var(--warn-soft); color: var(--warn); } .ic.invest { background: var(--accent-soft); color: var(--accent); }
+.ic.transfer { background: var(--info-soft); color: var(--info); } .ic.debt { background: var(--warn-soft); color: var(--warn); } .ic.invest { background: var(--accent-soft); color: var(--accent); } .ic.save { background: #fef3c7; color: #b45309; } [data-theme="dark"] .ic.save { background: #3b2f12; color: #fbbf24; }
 table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .tbl th { text-align: start; color: var(--muted); font-weight: 500; font-size: .8rem; padding: 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .tbl td { padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -232,6 +232,7 @@ body { touch-action: manipulation; overscroll-behavior-x: none; }
   .modal-wrap { display: block; overflow-x: hidden; }
   .modal { min-height: 100%; }
   .grid.g2.keep { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .seg.big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
   .seg.big button { font-size: .92rem; padding: 10px 2px; }
 }
 
@@ -288,3 +289,34 @@ body { touch-action: manipulation; overscroll-behavior-x: none; }
 .inv-grand { border-top: 2px solid #0f172a; padding-top: 8px; font-size: 1.12em; font-weight: 800; }
 .inv-note { margin-top: 16px; background: #f8fafc; border-radius: 8px; padding: 10px 12px; }
 .inv-foot { margin-top: 18px; color: #94a3b8; font-size: .78em; text-align: center; }
+
+/* bottom sheets (pickers): handle + swipe down to close */
+.modal.sheet { display: flex; flex-direction: column; max-height: 82vh; }
+.modal.sheet .modal-body { overflow-y: auto; overscroll-behavior: contain; }
+.sheet-handle { width: 44px; height: 5px; border-radius: 99px; background: var(--border); margin: 8px auto 0; flex-shrink: 0; }
+@media (min-width: 641px) { .sheet-handle { display: none; } }
+@media (max-width: 640px) {
+  .modal-wrap.sheet-wrap { display: flex; align-items: flex-end; padding: 0; background: rgba(2, 6, 23, .5); }
+  .modal.sheet { min-height: 0; max-height: 88vh; border-radius: 20px 20px 0 0; padding-top: 0; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .2s ease; }
+}
+@keyframes sheet-up { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
+
+/* transactions grouped by day */
+.day-card { border: 1px solid var(--border); border-radius: 14px; margin-top: 12px; overflow: hidden; background: var(--surface); }
+.day-card .tx:last-child { border-bottom: 0; }
+.day-card-head { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface-2); padding: 10px 12px; cursor: pointer; text-align: start; color: inherit; }
+.day-card-head .day-head { flex: 1; }
+.day-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.day-more { width: 100%; border: 0; border-top: 1px solid var(--border); background: transparent; padding: 10px; color: var(--accent); font-weight: 600; cursor: pointer; }
+.day-card .tx { padding-inline: 12px; }
+.day-sep { position: sticky; top: 58px; z-index: 5; background: var(--surface); padding: 12px 4px 6px; border-bottom: 2px solid var(--border); }
+@media (max-width: 900px) { .day-sep { top: calc(56px + env(safe-area-inset-top)); } }
+
+/* savings */
+.vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.vault { border-inline-start: 4px solid var(--accent); display: flex; flex-direction: column; gap: 8px; }
+.vault.dim { opacity: .6; }
+.vault-val { font-size: 1.45rem; font-weight: 700; }
+.price-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.price-cell { display: flex; flex-direction: column; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.price-cell b { font-size: 1.1rem; }

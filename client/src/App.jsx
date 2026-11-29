@@ -12,6 +12,7 @@ import { People, PersonDetail, PersonStatement } from './pages/People';
 import { CategoryDetail } from './pages/Categories';
 import CategoriesList from './pages/CategoriesList';
 import { Investments, InvestmentDetail } from './pages/Investments';
+import { Savings, SavingDetail } from './pages/Savings';
 import { TagDetail } from './pages/Tags';
 import Recurring from './pages/Recurring';
 import Codes from './pages/Codes';
@@ -29,6 +30,7 @@ const NAV = [
   { to: '/wallets', ico: '👛', key: 'wallets' },
   { to: '/people', ico: '🤝', key: 'people' },
   { to: '/investments', ico: '📈', key: 'investments' },
+  { to: '/savings', ico: '🏦', key: 'savings' },
   { to: '/codes', ico: '🔢', key: 'codes', badge: 'codes', soft: true },
   { to: '/categories', ico: '🗂️', key: 'categories' },
   { to: '/recurring', ico: '🔁', key: 'recurring', badge: 'recurring' },
@@ -125,6 +127,8 @@ export default function App() {
             <Route path="/categories/:id" element={<CategoryDetail />} />
             <Route path="/investments" element={<Investments />} />
             <Route path="/investments/:id" element={<InvestmentDetail />} />
+            <Route path="/savings" element={<Savings />} />
+            <Route path="/savings/:id" element={<SavingDetail />} />
             <Route path="/tags/:id" element={<TagDetail />} />
             <Route path="/recurring" element={<Recurring />} />
             <Route path="/codes" element={<Codes />} />

@@ -1,35 +1,77 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { money, PERIODS, periodRange, curLabel } from '../util';
 import { useApp } from '../store';
 
 const modalStack = [];
-export function Modal({ title, onClose, children, footer, wide }) {
-  const id = useRef(Symbol('modal'));
+let ignorePops = 0;
+let modalSeq = 0;
+// Modals render on <body>, close with Escape, the ✕, a tap outside, the phone's back gesture,
+// and (for sheets) a swipe down.
+export function Modal({ title, onClose, children, footer, wide, sheet }) {
+  const key = useRef('m' + (++modalSeq));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const box = useRef(null);
+  const wrap = useRef(null);
+  const drag = useRef(null);
   useEffect(() => {
-    const me = id.current;
+    const me = key.current;
     modalStack.push(me);
-    // only the top-most modal reacts to Escape, and the page stays locked while any modal is open
-    const h = (e) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === me && closeRef.current) { e.stopImmediatePropagation(); closeRef.current(); } };
-    window.addEventListener('keydown', h);
+    try { window.history.pushState({ ...(window.history.state || {}), modal: me }, ''); } catch { /* ignore */ }
+    const onKey = (e) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === me && closeRef.current) { e.stopImmediatePropagation(); closeRef.current(); } };
+    const onPop = () => {
+      if (ignorePops > 0) { ignorePops--; return; }
+      if (modalStack[modalStack.length - 1] === me && closeRef.current) closeRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('popstate', onPop);
     document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('keydown', h);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('popstate', onPop);
       modalStack.splice(modalStack.indexOf(me), 1);
       if (!modalStack.length) document.body.style.overflow = '';
+      // closed from the UI: drop the history entry we added (unless the app navigated meanwhile)
+      if (window.history.state?.modal === me) { ignorePops++; window.history.back(); }
     };
   }, []);
-  return (
-    <div className="modal-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
-        <div className="modal-head"><h2>{title}</h2><button className="btn ghost icon" onClick={onClose} aria-label={t('close')}>✕</button></div>
+
+  const onTouchStart = (e) => {
+    if (!sheet) return;
+    const scroller = box.current?.querySelector('.modal-body');
+    const atTop = (!scroller || scroller.scrollTop <= 0) && (!wrap.current || wrap.current.scrollTop <= 0);
+    const fromHead = e.target.closest('.modal-head, .sheet-handle');
+    if (!fromHead && !atTop) return;
+    drag.current = { y: e.touches[0].clientY, dy: 0 };
+  };
+  const onTouchMove = (e) => {
+    if (!drag.current || !box.current) return;
+    const dy = e.touches[0].clientY - drag.current.y;
+    drag.current.dy = dy;
+    if (dy > 0) { box.current.style.transform = `translateY(${dy}px)`; box.current.style.transition = 'none'; }
+  };
+  const onTouchEnd = () => {
+    if (!drag.current || !box.current) return;
+    const { dy } = drag.current;
+    drag.current = null;
+    box.current.style.transition = 'transform .18s ease';
+    if (dy > 90) { box.current.style.transform = 'translateY(100%)'; setTimeout(() => closeRef.current && closeRef.current(), 160); }
+    else box.current.style.transform = '';
+  };
+
+  const node = (
+    <div ref={wrap} className={`modal-wrap${sheet ? ' sheet-wrap' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && onClose && onClose()}>
+      <div ref={box} className={`modal ${wide ? 'wide' : ''} ${sheet ? 'sheet' : ''}`} role="dialog" aria-modal="true" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+        {sheet && <div className="sheet-handle" aria-hidden />}
+        <div className="modal-head"><h2>{title}</h2><button type="button" className="btn ghost icon" onClick={() => onClose && onClose()} aria-label={t('close')}>✕</button></div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
     </div>
   );
+  return createPortal(node, document.body);
 }
 
 export const Field = ({ label, children, className = '' }) => <label className={`field ${className}`}><span>{label}</span>{children}</label>;
@@ -120,7 +162,7 @@ export function CategorySelect({ value, onChange, kind, allowEmpty = true }) {
         <span className="muted" aria-hidden>▾</span>
       </button>
       {open && (
-        <Modal title={t('category')} onClose={() => { setOpen(false); setQ(''); }}>
+        <Modal sheet title={t('category')} onClose={() => { setOpen(false); setQ(''); }} footer={<button type="button" className="btn primary" style={{ flex: 1 }} onClick={() => { setOpen(false); setQ(''); }}>{t('done')}</button>}>
           <input className="input" placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="cat-list">
             {allowEmpty && !ql && <button type="button" className={`cat-none${value == null ? ' on' : ''}`} onClick={() => pick(null)}>{t('none')}</button>}
@@ -209,8 +251,8 @@ export function ChartTip({ active, payload, label, labelFormatter, cur }) {
   );
 }
 
-export const typeClass = (type) => ({ expense: 'expense', income: 'income', transfer: 'transfer', lend: 'debt', borrow: 'debt', repay_in: 'debt', repay_out: 'debt', invest_in: 'invest', invest_out: 'invest' })[type];
-export const typeIcon = (type) => ({ expense: '↑', income: '↓', transfer: '⇄', lend: '🤝', borrow: '🤲', repay_in: '💵', repay_out: '💸', invest_in: '📈', invest_out: '📤' })[type];
+export const typeClass = (type) => ({ expense: 'expense', income: 'income', transfer: 'transfer', lend: 'debt', borrow: 'debt', repay_in: 'debt', repay_out: 'debt', invest_in: 'invest', invest_out: 'invest', save_in: 'save', save_out: 'save' })[type];
+export const typeIcon = (type) => ({ expense: '↑', income: '↓', transfer: '⇄', lend: '🤝', borrow: '🤲', repay_in: '💵', repay_out: '💸', invest_in: '📈', invest_out: '📤', save_in: '🏦', save_out: '🏧' })[type];
 export const curOpt = (c) => `${c} – ${curLabel(c)}`;
 
 export function useConfirm() {

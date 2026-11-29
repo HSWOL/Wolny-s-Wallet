@@ -8,7 +8,7 @@ import { Empty } from '../components/ui';
 import EntityForm from '../components/EntityForm';
 
 export default function Goals() {
-  const { data, version, changed, toast } = useApp();
+  const { data, maps, version, changed, toast } = useApp();
   const nav = useNavigate();
   const [goals, setGoals] = useState(null);
   const [rep, setRep] = useState(null);
@@ -28,14 +28,14 @@ export default function Goals() {
       <div className="card">
         <div className="card-head"><h3>{t('goals_title')}</h3></div>
         {!goals ? <Empty text={t('loading')} /> : !goals.length ? <Empty /> : goals.map((g) => {
-          const saved = g.wallet_id ? wb[g.wallet_id] ?? 0 : Number(g.saved);
+          const sv = g.savings_id && maps.savings?.[g.savings_id]; const saved = sv ? Number(sv.value || 0) : g.wallet_id ? wb[g.wallet_id] ?? 0 : Number(g.saved);
           const pct = Math.round((saved / Number(g.target)) * 100);
           return (
             <div key={g.id} className="col" style={{ gap: 6, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
               <div className="row between wrap"><b>{g.name}</b>
                 <div className="row"><span className="num small">{money(saved)} / {money(g.target)} · {pct}%</span><button className="btn sm ghost" onClick={() => setForm(g)}>✎</button><button className="btn sm ghost danger" onClick={() => del(g)}>🗑</button></div></div>
               <div className="progress"><div style={{ width: Math.min(100, pct) + '%' }} /></div>
-              <div className="tiny muted">{g.deadline ? `${t('deadline')}: ${fdate(g.deadline)}` : ''}{g.wallet_id ? ` · ${data.wallets.find((w) => w.id === g.wallet_id)?.name}` : ''}</div>
+              <div className="tiny muted">{g.deadline ? `${t('deadline')}: ${fdate(g.deadline)}` : ''}{sv ? ` · 🏦 ${sv.name}` : g.wallet_id ? ` · ${data.wallets.find((w) => w.id === g.wallet_id)?.name}` : ''}</div>
             </div>
           );
         })}

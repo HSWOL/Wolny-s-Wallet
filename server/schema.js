@@ -168,6 +168,20 @@ const TABLES = [
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+`CREATE TABLE IF NOT EXISTS savings (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'cash',
+  currency VARCHAR(10) DEFAULT NULL,
+  karat INT DEFAULT NULL,
+  rate_pct DECIMAL(8,3) DEFAULT NULL,
+  maturity_date DATE DEFAULT NULL,
+  color VARCHAR(20) DEFAULT NULL,
+  notes TEXT,
+  archived TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 `CREATE TABLE IF NOT EXISTS payment_methods (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
@@ -269,6 +283,9 @@ const COLUMNS = [
   ['codes', 'replaces_id', 'INT DEFAULT NULL'],
   ['transactions', 'payment_method_id', 'INT DEFAULT NULL'],
   ['transactions', 'time', 'TIME DEFAULT NULL'],
+  ['transactions', 'savings_id', 'INT DEFAULT NULL'],
+  ['transactions', 'quantity', 'DECIMAL(18,4) DEFAULT NULL'],
+  ['goals', 'savings_id', 'INT DEFAULT NULL'],
 ];
 
 async function migrate() {

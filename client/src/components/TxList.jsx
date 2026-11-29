@@ -4,10 +4,30 @@ import { t } from '../i18n';
 import { useApp } from '../store';
 import { fdate, ftime, money, periodRange } from '../util';
 import InvoiceModal from './InvoiceModal';
+import { Modal } from './ui';
+
+function dayLabel(d) {
+  const today = new Date(); const iso = (x) => new Date(x.getTime() - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const y = new Date(today); y.setDate(y.getDate() - 1);
+  const wd = new Date(d + 'T00:00:00').toLocaleDateString(document.documentElement.lang === 'en' ? 'en-GB' : 'ar-EG', { weekday: 'long' });
+  const name = d === iso(today) ? t('today') : d === iso(y) ? t('yesterday') : wd;
+  return { name, date: fdate(d) };
+}
+function dayTotals(items, walletId) {
+  let inn = 0, out = 0;
+  for (const x of items) { const sg = txSign(x, walletId); const v = Number(x.amount) * Number(x.rate || 1); if (sg > 0) inn += v; else if (sg < 0) out += v; }
+  return { inn, out };
+}
+function groupByDay(items) {
+  const g = []; let cur = null;
+  for (const x of items) { if (!cur || cur.date !== x.date) { cur = { date: x.date, items: [] }; g.push(cur); } cur.items.push(x); }
+  return g;
+}
+const CARD_ROWS = 4;
 import { MultiSelect, PeriodPicker, categoryOptions, typeClass, typeIcon, Empty, Field } from './ui';
 
-const TYPES = ['expense', 'income', 'transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'invest_out'];
-const OUT = ['expense', 'lend', 'repay_out', 'invest_in'];
+const TYPES = ['expense', 'income', 'transfer', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'invest_out', 'save_in', 'save_out'];
+const OUT = ['expense', 'lend', 'repay_out', 'invest_in', 'save_in'];
 
 export function txTitle(tx, maps) {
   const c = maps.categories[tx.category_id];
@@ -17,6 +37,7 @@ export function txTitle(tx, maps) {
     case 'transfer': return `${maps.wallets[tx.wallet_id]?.name || '?'} ← ${maps.wallets[tx.to_wallet_id]?.name || '?'}`.replace('←', document.dir === 'rtl' ? '←' : '→');
     case 'lend': case 'borrow': case 'repay_in': case 'repay_out': return `${t('ts_' + tx.type)} · ${p?.name || ''}`;
     case 'invest_in': case 'invest_out': return `${t('ts_' + tx.type)} · ${i?.name || ''}`;
+    case 'save_in': case 'save_out': { const sv = maps.savings?.[tx.savings_id]; const q = Number(tx.quantity) && sv && ['gold', 'silver', 'fx'].includes(sv.kind) ? ` (${Number(tx.quantity)} ${sv.kind === 'fx' ? sv.currency : t('gram')})` : ''; return `${t('ts_' + tx.type)} · ${sv?.name || ''}${q}`; }
     case 'income': return [c?.name || t('income'), i ? `(${i.name})` : '', p && tx.income_target === 'receivable' ? `· ${p.name}` : ''].filter(Boolean).join(' ');
     default: return c ? (maps.categories[c.parent_id] ? `${maps.categories[c.parent_id].name} › ${c.name}` : c.name) : (tx.is_split ? t('split') : t('uncategorized'));
   }
@@ -30,7 +51,7 @@ export function txSign(tx, walletId) {
   return OUT.includes(tx.type) ? -1 : 1;
 }
 
-export function TxRow({ tx, walletId, onClick }) {
+export function TxRow({ tx, walletId, onClick, hideDate }) {
   const { maps } = useApp();
   const sign = txSign(tx, walletId);
   const amount = walletId && tx.type === 'transfer' && tx.to_wallet_id === walletId && tx.to_amount ? tx.to_amount : tx.amount;
@@ -41,7 +62,7 @@ export function TxRow({ tx, walletId, onClick }) {
       <div className="grow">
         <div className="main-line">{txTitle(tx, maps)}</div>
         <div className="meta">
-          <span>{fdate(tx.date)}{tx.time && <span> · {ftime(tx.time)}</span>}</span>
+          {hideDate ? (tx.time && <span>{ftime(tx.time)}</span>) : <span>{fdate(tx.date)}{tx.time && <span> · {ftime(tx.time)}</span>}</span>}
           {w && tx.type !== 'transfer' && <span>· {w.name}</span>}
           {tx.funding_wallet_id && <span>· ⇄ {maps.wallets[tx.funding_wallet_id]?.name}</span>}
           {tx.payment_method_id && maps.payment_methods?.[tx.payment_method_id] && <span className="chip">💳 {maps.payment_methods[tx.payment_method_id].name}</span>}
@@ -61,7 +82,7 @@ export function TxRow({ tx, walletId, onClick }) {
       </div>
       <div className="amt">
         <div className={`num ${sign < 0 ? 'neg' : sign > 0 ? 'pos' : ''}`}>{sign < 0 ? '-' : sign > 0 ? '+' : ''}{money(amount, walletId && tx.type === 'transfer' && tx.to_wallet_id === walletId ? maps.wallets[tx.to_wallet_id]?.currency : tx.currency)}</div>
-        {Number(tx.fee) > 0 && <div className="tiny muted num">{t('fee')}: {money(tx.fee, tx.currency)}</div>}
+        {Number(tx.fee) > 0 && <div className="tiny muted num">{['save_in', 'save_out'].includes(tx.type) && ['gold', 'silver'].includes(maps.savings?.[tx.savings_id]?.kind) ? t('workmanship') : t('fee')}: {money(tx.fee, tx.currency)}</div>}
       </div>
     </div>
   );
@@ -163,12 +184,29 @@ export async function exportTxs(items, maps, format, filename = 'transactions') 
   }
 }
 
+function DayTxs({ date, params, walletId }) {
+  const { editTx, version, toastError } = useApp();
+  const [items, setItems] = useState(null);
+  useEffect(() => { api.get('/transactions' + qs({ ...params, from: date, to: date, limit: 1000 })).then((r) => setItems(r.items)).catch(toastError); }, [date, version]); // eslint-disable-line
+  if (!items) return <Empty text={t('loading')} />;
+  const tot = dayTotals(items, walletId);
+  return (
+    <>
+      <div className="row small" style={{ gap: 14 }}><span className="muted">{items.length} {t('results')}</span>{tot.inn > 0 && <span>{t('inflow')}: <b className="pos num">{money(tot.inn)}</b></span>}{tot.out > 0 && <span>{t('outflow')}: <b className="neg num">{money(tot.out)}</b></span>}</div>
+      <div className="list">{items.map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} />)}</div>
+    </>
+  );
+}
+
 export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName, invoicePerson = null }) {
   const { maps, editTx, version, toastError } = useApp();
   const [f, setF] = useState({ ...EMPTY, q: initialQ, ...(initialFilter || {}) });
   const [period, setPeriod] = useState(initialRange ? { period: 'custom', ...initialRange } : { period: initialPeriod, ...periodRange(initialPeriod) });
   const [showF, setShowF] = useState(false);
   const [sel, setSel] = useState(null); // invoice selection (Set of ids) or null
+  const [view, setViewState] = useState(() => { try { return localStorage.getItem('tx_view') || 'cards'; } catch { return 'cards'; } });
+  const setView = (v) => { setViewState(v); try { localStorage.setItem('tx_view', v); } catch { /* ignore */ } };
+  const [day, setDay] = useState(null);
   const [invoice, setInvoice] = useState(null);
   const toggleSel = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [res, setRes] = useState(null);
@@ -201,6 +239,7 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
           <div className="row wrap" style={{ marginInlineStart: 'auto' }}>
             <PeriodPicker value={period} onChange={(p) => { setPeriod(p); setLimit(60); }} />
             <button className={`btn ${activeCount ? 'primary' : ''}`} onClick={() => setShowF(!showF)}>⚙ {t('filters')}{activeCount ? ` (${activeCount})` : ''}</button>
+            <div className="seg"><button type="button" className={view === 'cards' ? 'on' : ''} onClick={() => setView('cards')} title={t('view_cards')}>▦</button><button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} title={t('view_list')}>☰</button></div>
             {invoicePerson && <button className={`btn ${sel ? 'primary' : ''}`} onClick={() => setSel(sel ? null : new Set())}>🧾 {sel ? t('cancel') : t('make_invoice')}</button>}
             <button className="btn" onClick={() => doExport('xlsx')} title={t('export_excel')}>⬇ Excel</button>
             <button className="btn hide-m" onClick={() => doExport('csv')}>CSV</button>
@@ -228,8 +267,36 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
             <input type="checkbox" checked={sel.has(tx.id)} onChange={() => toggleSel(tx.id)} />
             <div className="grow" style={{ pointerEvents: 'none' }}><TxRow tx={tx} walletId={walletId} /></div>
           </label>
-        ) : <TxRow key={tx.id} tx={tx} walletId={walletId} onClick={() => editTx(tx.id)} />)}
+        ) : null)}
+        {res && !sel && (f.sort === 'amount' ? res.items.map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} onClick={() => editTx(tx.id)} />) : groupByDay(res.items).map((g) => {
+          const lb = dayLabel(g.date); const tot = dayTotals(g.items, walletId);
+          const head = (
+            <div className="day-head">
+              <span><b>{lb.name}</b> <span className="muted small">{lb.date}</span></span>
+              <span className="small">{tot.inn > 0 && <span className="pos num">+{money(tot.inn)}</span>}{tot.inn > 0 && tot.out > 0 && ' · '}{tot.out > 0 && <span className="neg num">−{money(tot.out)}</span>}</span>
+            </div>
+          );
+          if (view === 'list') return (
+            <div key={g.date} className="day-sep-group">
+              <div className="day-sep">{head}</div>
+              {g.items.map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} />)}
+            </div>
+          );
+          const more = g.items.length - CARD_ROWS;
+          return (
+            <div key={g.date} className="day-card">
+              <button type="button" className="day-card-head" onClick={() => setDay(g.date)}>{head}<span className="muted">‹</span></button>
+              {g.items.slice(0, CARD_ROWS).map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} />)}
+              {more > 0 && <button type="button" className="day-more" onClick={() => setDay(g.date)}>+{more} {t('more_tx')}</button>}
+            </div>
+          );
+        }))}
       </div>
+      {day && (
+        <Modal wide title={`${dayLabel(day).name} · ${dayLabel(day).date}`} onClose={() => setDay(null)}>
+          <DayTxs date={day} params={params} walletId={walletId} />
+        </Modal>
+      )}
       {sel && (
         <div className="sel-bar">
           <span>{sel.size} {t('selected_n')}</span>

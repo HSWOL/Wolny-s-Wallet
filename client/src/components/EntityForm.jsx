@@ -7,6 +7,7 @@ import { Modal, Field, CategorySelect, EntitySelect, WalletSelect } from './ui';
 
 export const WALLET_TYPES = ['cash', 'bank', 'card', 'ewallet', 'savings', 'other'];
 export const INV_TYPES = ['business', 'stocks', 'gold', 'real_estate', 'certificate', 'partnership', 'crypto', 'other'];
+export const SAVE_KINDS = ['gold', 'silver', 'fx', 'cash', 'certificate'];
 const TX_TYPES = ['expense', 'income', 'lend', 'borrow', 'repay_in', 'repay_out', 'invest_in', 'transfer'];
 
 const DEFAULTS = {
@@ -17,7 +18,8 @@ const DEFAULTS = {
   marketers: { name: '', phone: '', active: true, notes: '' },
   payment_methods: { name: '', active: true, sort: 0 },
   investments: { name: '', type: 'business', currency: '', start_date: '', status: 'active', notes: '' },
-  goals: { name: '', target: '', saved: 0, wallet_id: null, deadline: '', notes: '' },
+  goals: { name: '', target: '', saved: 0, wallet_id: null, savings_id: null, deadline: '', notes: '' },
+  savings: { name: '', kind: 'gold', currency: '', karat: 21, rate_pct: '', maturity_date: '', color: '#b8860b', archived: false, notes: '' },
   recurring: { name: '', type: 'expense', amount: '', wallet_id: null, category_id: null, person_id: null, investment_id: null, frequency: 'monthly', every_n: 1, next_due: todayStr(), remind_days_before: 2, notify: true, active: true, notes: '' },
 };
 
@@ -29,6 +31,11 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
   const currencies = data.settings.multi_currency ? (data.settings.currencies || []).map((c) => c.code) : [data.settings.base_currency];
 
   const save = async () => {
+    if (entity === 'savings' && f.kind === 'fx' && (!f.currency || f.currency === data.settings.base_currency)) {
+      const c = (data.settings.currencies || []).find((x) => x.code !== data.settings.base_currency && !x.code.startsWith('GOLD'));
+      if (!c) return toastError(new Error(t('fx_need_currency')));
+      f.currency = c.code;
+    }
     setBusy(true);
     try {
       const row = item ? await api.put(`/${entity}/${item.id}`, f) : await api.post(`/${entity}`, f);
@@ -72,10 +79,21 @@ export default function EntityForm({ entity, item, preset = {}, onClose, onSaved
       <Field label={t('type')}><select className="input" value={f.type} onChange={(e) => set({ type: e.target.value })}>{INV_TYPES.map((x) => <option key={x} value={x}>{t('i_' + x)}</option>)}</select></Field>
       {curSel}{text('start_date', t('start_date'), 'date')}
       <Field label={t('status')}><select className="input" value={f.status} onChange={(e) => set({ status: e.target.value })}><option value="active">{t('active')}</option><option value="closed">{t('closed')}</option></select></Field></div>{notes}</>);
+  if (entity === 'savings') body = (<>
+    <div className="grid g2">{text('name', t('name'))}
+      <Field label={t('kind')}><select className="input" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{SAVE_KINDS.map((x) => <option key={x} value={x}>{t('sk_' + x)}</option>)}</select></Field>
+      {f.kind === 'fx' && <Field label={t('currency')}><select className="input" value={f.currency} onChange={(e) => set({ currency: e.target.value })}>{(data.settings.currencies || []).map((c) => c.code).filter((c) => c !== data.settings.base_currency && !c.startsWith('GOLD')).map((c) => <option key={c}>{c}</option>)}</select></Field>}
+      {f.kind === 'gold' && <Field label={t('karat')}><select className="input" value={f.karat || 21} onChange={(e) => set({ karat: Number(e.target.value) })}>{[24, 22, 21, 18].map((k) => <option key={k} value={k}>{k}</option>)}</select></Field>}
+      {f.kind === 'certificate' && <>{text('rate_pct', t('rate_pct'), 'number')}{text('maturity_date', t('maturity_date'), 'date')}</>}
+      {color()}</div>
+    {f.kind === 'fx' && !(data.settings.currencies || []).some((c) => c.code !== data.settings.base_currency && !c.code.startsWith('GOLD')) && <div className="notice small">{t('fx_need_currency')}</div>}
+    {item && <label className="check"><input type="checkbox" checked={!!f.archived} onChange={(e) => set({ archived: e.target.checked })} />{t('archived')}</label>}
+    {notes}</>);
   if (entity === 'goals') body = (<>
     <div className="grid g2">{text('name', t('name'))}{text('target', t('target'), 'number')}
-      <Field label={t('linked_wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} emptyLabel={t('none')} /></Field>
-      {!f.wallet_id && text('saved', t('saved_amount'), 'number')}{text('deadline', t('deadline'), 'date')}</div>{notes}</>);
+      {!f.savings_id && <Field label={t('linked_wallet')}><WalletSelect value={f.wallet_id} onChange={(v) => set({ wallet_id: v })} emptyLabel={t('none')} /></Field>}
+      {!f.wallet_id && (data.savings || []).length > 0 && <Field label={t('linked_vault')}><EntitySelect items={data.savings} value={f.savings_id} onChange={(v) => set({ savings_id: v })} emptyLabel={t('none')} /></Field>}
+      {!f.wallet_id && !f.savings_id && text('saved', t('saved_amount'), 'number')}{text('deadline', t('deadline'), 'date')}</div>{notes}</>);
   if (entity === 'recurring') body = (<>
     <div className="notice small">{t('recurring_hint')}</div>
     <div className="grid g2">{text('name', t('name'))}

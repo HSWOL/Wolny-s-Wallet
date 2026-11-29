@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, qs } from '../api';
 import { t } from '../i18n';
-import { useApp } from '../store';
+import { useApp, undoToast } from '../store';
 import { fdate, ftime, money, periodRange } from '../util';
 import InvoiceModal from './InvoiceModal';
-import { Modal } from './ui';
+import { Modal, WalletSelect, CategorySelect, EntitySelect } from './ui';
 
 function dayLabel(d) {
   const today = new Date(); const iso = (x) => new Date(x.getTime() - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -199,7 +199,25 @@ function DayTxs({ date, params, walletId }) {
 }
 
 export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod = 'all', initialRange = null, initialFilter = null, title, showSums = true, initialQ = '', exportName, invoicePerson = null }) {
-  const { maps, editTx, version, toastError } = useApp();
+  const { maps, editTx, version, toastError, toast, changed } = useApp();
+  const [selMode, setSelMode] = useState(null); // 'invoice' | 'bulk'
+  const [bulkEdit, setBulkEdit] = useState(false);
+  const startSel = (mode, first) => { setSelMode(mode); setSel(new Set(first ? [first] : [])); };
+  const stopSel = () => { setSel(null); setSelMode(null); };
+  const bulkDelete = async () => {
+    const ids = [...sel];
+    try { await api.post('/transactions/bulk', { action: 'delete', ids }); undoToast('transactions', ids); stopSel(); changed(); } catch (e) { toastError(e); }
+  };
+  // long press on a row starts selecting (phones)
+  const press = (tx) => {
+    let timer = null, fired = false;
+    return {
+      onPointerDown: () => { fired = false; timer = setTimeout(() => { fired = true; if (navigator.vibrate) navigator.vibrate(15); startSel('bulk', tx.id); }, 520); },
+      onPointerUp: () => clearTimeout(timer), onPointerLeave: () => clearTimeout(timer), onPointerMove: (e) => { if (Math.abs(e.movementY) > 3 || Math.abs(e.movementX) > 3) clearTimeout(timer); },
+      onClickCapture: (e) => { if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; } },
+      onContextMenu: (e) => e.preventDefault(),
+    };
+  };
   const [f, setF] = useState({ ...EMPTY, q: initialQ, ...(initialFilter || {}) });
   const [period, setPeriod] = useState(initialRange ? { period: 'custom', ...initialRange } : { period: initialPeriod, ...periodRange(initialPeriod) });
   const [showF, setShowF] = useState(false);
@@ -240,7 +258,8 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
             <PeriodPicker value={period} onChange={(p) => { setPeriod(p); setLimit(60); }} />
             <button className={`btn ${activeCount ? 'primary' : ''}`} onClick={() => setShowF(!showF)}>⚙ {t('filters')}{activeCount ? ` (${activeCount})` : ''}</button>
             <div className="seg"><button type="button" className={view === 'cards' ? 'on' : ''} onClick={() => setView('cards')} title={t('view_cards')}>▦</button><button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} title={t('view_list')}>☰</button></div>
-            {invoicePerson && <button className={`btn ${sel ? 'primary' : ''}`} onClick={() => setSel(sel ? null : new Set())}>🧾 {sel ? t('cancel') : t('make_invoice')}</button>}
+            <button className={`btn ${selMode === 'bulk' ? 'primary' : ''}`} onClick={() => (selMode === 'bulk' ? stopSel() : startSel('bulk'))}>☑ {selMode === 'bulk' ? t('cancel') : t('select')}</button>
+            {invoicePerson && <button className={`btn ${selMode === 'invoice' ? 'primary' : ''}`} onClick={() => (selMode === 'invoice' ? stopSel() : startSel('invoice'))}>🧾 {selMode === 'invoice' ? t('cancel') : t('make_invoice')}</button>}
             <button className="btn" onClick={() => doExport('xlsx')} title={t('export_excel')}>⬇ Excel</button>
             <button className="btn hide-m" onClick={() => doExport('csv')}>CSV</button>
           </div>
@@ -261,14 +280,14 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
       <div className="list" style={{ marginTop: 8 }}>
         {!res && <Empty text={t('loading')} />}
         {res && !res.items.length && <Empty text={activeCount || f.q ? t('no_results') : t('empty')} />}
-        {sel && <div className="notice small">{t('select_for_invoice')}</div>}
+        {sel && <div className="notice small">{selMode === 'invoice' ? t('select_for_invoice') : t('select_hint')}</div>}
         {res && res.items.map((tx) => sel ? (
           <label key={tx.id} className={`sel-row${sel.has(tx.id) ? ' on' : ''}`}>
             <input type="checkbox" checked={sel.has(tx.id)} onChange={() => toggleSel(tx.id)} />
             <div className="grow" style={{ pointerEvents: 'none' }}><TxRow tx={tx} walletId={walletId} /></div>
           </label>
         ) : null)}
-        {res && !sel && (f.sort === 'amount' ? res.items.map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} onClick={() => editTx(tx.id)} />) : groupByDay(res.items).map((g) => {
+        {res && !sel && (f.sort === 'amount' ? res.items.map((tx) => <div key={tx.id} className="lp" {...press(tx)}><TxRow tx={tx} walletId={walletId} onClick={() => editTx(tx.id)} /></div>) : groupByDay(res.items).map((g) => {
           const lb = dayLabel(g.date); const tot = dayTotals(g.items, walletId);
           const head = (
             <div className="day-head">
@@ -279,14 +298,14 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
           if (view === 'list') return (
             <div key={g.date} className="day-sep-group">
               <div className="day-sep">{head}</div>
-              {g.items.map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} />)}
+              {g.items.map((tx) => <div key={tx.id} className="lp" {...press(tx)}><TxRow tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} /></div>)}
             </div>
           );
           const more = g.items.length - CARD_ROWS;
           return (
             <div key={g.date} className="day-card">
               <button type="button" className="day-card-head" onClick={() => setDay(g.date)}>{head}<span className="muted">‹</span></button>
-              {g.items.slice(0, CARD_ROWS).map((tx) => <TxRow key={tx.id} tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} />)}
+              {g.items.slice(0, CARD_ROWS).map((tx) => <div key={tx.id} className="lp" {...press(tx)}><TxRow tx={tx} walletId={walletId} hideDate onClick={() => editTx(tx.id)} /></div>)}
               {more > 0 && <button type="button" className="day-more" onClick={() => setDay(g.date)}>+{more} {t('more_tx')}</button>}
             </div>
           );
@@ -301,11 +320,53 @@ export default function TxList({ preset = {}, lock = {}, walletId, initialPeriod
         <div className="sel-bar">
           <span>{sel.size} {t('selected_n')}</span>
           <button className="btn sm ghost" onClick={() => setSel(new Set(res?.items.map((x) => x.id) || []))}>{t('select_all')}</button>
-          <button className="btn primary" disabled={!sel.size} onClick={() => setInvoice([...sel])}>🧾 {t('make_invoice')}</button>
+          {selMode === 'invoice' ? <button className="btn primary" disabled={!sel.size} onClick={() => setInvoice([...sel])}>🧾 {t('make_invoice')}</button> : <>
+            <button className="btn" disabled={!sel.size} onClick={() => setBulkEdit(true)}>✎ {t('edit')}</button>
+            <button className="btn danger" disabled={!sel.size} onClick={bulkDelete}>🗑 {t('delete')}</button>
+          </>}
+          <button className="btn sm ghost" onClick={stopSel}>✕</button>
         </div>
       )}
+      {bulkEdit && sel && <BulkEdit ids={[...sel]} onClose={() => setBulkEdit(false)} onDone={() => { setBulkEdit(false); stopSel(); changed(); }} />}
       {invoice && <InvoiceModal personId={invoicePerson} ids={invoice} onClose={() => setInvoice(null)} />}
       {res && res.total > res.items.length && <div className="row" style={{ justifyContent: 'center', marginTop: 10 }}><button className="btn" onClick={() => setLimit(limit + 100)}>{t('load_more')} ({res.items.length} {t('of')} {res.total})</button></div>}
     </div>
+  );
+}
+
+// Change several transactions at once: only the fields you set are changed.
+function BulkEdit({ ids, onClose, onDone }) {
+  const { data, toast, toastError } = useApp();
+  const [p, setP] = useState({});
+  const [busy, setBusy] = useState(false);
+  const set = (k, v) => setP((x) => { const n = { ...x }; if (v === undefined) delete n[k]; else n[k] = v; return n; });
+  const row = (k, label, input) => (
+    <div className="bulk-row">
+      <label className="check"><input type="checkbox" checked={k in p} onChange={(e) => set(k, e.target.checked ? (k.endsWith('tag_ids') ? [] : k === 'date' ? new Date().toISOString().slice(0, 10) : null) : undefined)} />{label}</label>
+      {k in p && input}
+    </div>
+  );
+  const tagPick = (k) => (
+    <div className="chips">{data.tags.map((tg) => { const on = (p[k] || []).includes(tg.id); return <span key={tg.id} className={`chip btnlike ${on ? 'on' : ''}`} onClick={() => set(k, on ? p[k].filter((x) => x !== tg.id) : [...(p[k] || []), tg.id])}>{tg.name}</span>; })}</div>
+  );
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post('/transactions/bulk', { action: 'update', ids, patch: p });
+      toast(`${t('saved')} · ${r.done}` + (r.failed?.length ? ` · ${t('bulk_skipped')}: ${r.failed.length}` : ''), r.failed?.length ? 'err' : 'ok');
+      onDone();
+    } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`✎ ${t('edit')} · ${ids.length} ${t('selected_n')}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>{t('cancel')}</button><button className="btn primary" disabled={busy || !Object.keys(p).length} onClick={save}>{t('save')}</button></>}>
+      <div className="small muted">{t('bulk_hint')}</div>
+      {row('wallet_id', t('wallet'), <WalletSelect value={p.wallet_id} onChange={(v) => set('wallet_id', v)} />)}
+      {row('category_id', t('category') + ` (${t('t_expense')}/${t('t_income')})`, <CategorySelect value={p.category_id} onChange={(v) => set('category_id', v)} />)}
+      {row('date', t('date'), <input type="date" className="input" value={p.date || ''} onChange={(e) => set('date', e.target.value)} />)}
+      {data.payment_methods?.length > 0 && row('payment_method_id', t('payment_method'), <EntitySelect items={data.payment_methods} value={p.payment_method_id} onChange={(v) => set('payment_method_id', v)} emptyLabel={t('none')} />)}
+      {row('person_id', t('person') + ` (${t('r_debts')})`, <EntitySelect items={data.people} value={p.person_id} onChange={(v) => set('person_id', v)} />)}
+      {data.tags.length > 0 && row('add_tag_ids', t('add_tags'), tagPick('add_tag_ids'))}
+      {data.tags.length > 0 && row('remove_tag_ids', t('remove_tags'), tagPick('remove_tag_ids'))}
+    </Modal>
   );
 }

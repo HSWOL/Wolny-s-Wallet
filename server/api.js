@@ -144,7 +144,12 @@ for (const entity of Object.keys(ENTITIES)) {
       if (L.categoryTree(ctx, req.params.id).has(Number(data.parent_id))) return bad(res, 'invalid_parent');
     }
     // switching automatic returns on (or changing how often) starts counting from today, no back-fill
-    if (entity === 'savings' && (('payout_auto' in data && Number(data.payout_auto) && !before.payout_auto) || ('payout' in data && data.payout !== before.payout))) data.last_payout = null;
+    // switching automatic returns on, or changing how they are paid, recalculates them from the start date
+    const ch = (k) => k in data && String(data[k] ?? '') !== String(before[k] ?? '');
+    if (entity === 'savings' && ((Number(data.payout_auto) && !before.payout_auto) || (Number(data.payout_auto ?? before.payout_auto) && (ch('payout') || ch('start_date') || ch('payout_target') || ch('payout_wallet_id'))))) {
+      data.last_payout = null;
+      await q("UPDATE transactions SET deleted_at=NOW(), client_uid=NULL WHERE deleted_at IS NULL AND savings_id=? AND client_uid LIKE ?", [req.params.id, `pay-${Number(req.params.id)}-%`]);
+    }
     const keys = Object.keys(data);
     if (keys.length) await q(`UPDATE ${entity} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`, [...keys.map((k) => data[k]), req.params.id]);
     const row = await one(`SELECT * FROM ${entity} WHERE id=?`, [req.params.id]);
@@ -349,10 +354,10 @@ r.put('/transactions/:id', wrap(async (req, res) => {
   res.json(row);
 }));
 
-r.delete('/transactions/:id', wrap(async (req, res) => {
-  const before = await fullTx(req.params.id);
-  if (!before) return res.status(404).json({ error: 'not_found' });
-  await q('UPDATE transactions SET deleted_at=NOW() WHERE id=?', [req.params.id]);
+async function deleteTx(id) {
+  const before = await fullTx(id);
+  if (!before || before.deleted_at) return false;
+  await q('UPDATE transactions SET deleted_at=NOW() WHERE id=?', [id]);
   // a code whose payment is deleted goes back to pending
   if (before.code_id) {
     const code = await one('SELECT * FROM codes WHERE id=?', [before.code_id]);
@@ -363,7 +368,50 @@ r.delete('/transactions/:id', wrap(async (req, res) => {
     }
   }
   await audit('transactions', before.id, 'delete', before, null, `${before.type} ${before.amount}`);
+  return true;
+}
+r.delete('/transactions/:id', wrap(async (req, res) => {
+  if (!(await deleteTx(req.params.id))) return res.status(404).json({ error: 'not_found' });
   res.json({ ok: true });
+}));
+
+// ---------- bulk actions on several selected transactions ----------
+const BULK_FIELDS = ['wallet_id', 'category_id', 'date', 'payment_method_id', 'person_id'];
+r.post('/transactions/bulk', wrap(async (req, res) => {
+  const ids = [...new Set((req.body?.ids || []).map(Number).filter(Boolean))].slice(0, 1000);
+  const action = req.body?.action;
+  if (!ids.length) return bad(res, 'nothing_selected');
+  if (action === 'delete') {
+    let n = 0;
+    for (const id of ids) if (await deleteTx(id)) n++;
+    return res.json({ ok: true, done: n, ids });
+  }
+  if (action !== 'update') return bad(res, 'invalid_action');
+  const patch = req.body.patch || {};
+  const settings = await L.getSettings();
+  let done = 0; const failed = [];
+  for (const id of ids) {
+    const before = await fullTx(id);
+    if (!before || before.deleted_at) continue;
+    const body = { ...before, splits: before.splits, tag_ids: before.tag_ids };
+    for (const k of BULK_FIELDS) {
+      if (!(k in patch) || patch[k] === undefined) continue;
+      if (k === 'category_id' && !['income', 'expense'].includes(before.type)) continue;
+      if (k === 'person_id' && !L.PERSON_TYPES.includes(before.type)) continue;
+      if (k === 'wallet_id' && before.type === 'income' && before.income_target && before.income_target !== 'wallet') continue;
+      body[k] = patch[k];
+    }
+    if (Array.isArray(patch.add_tag_ids)) body.tag_ids = [...new Set([...(before.tag_ids || []), ...patch.add_tag_ids.map(Number)])];
+    if (Array.isArray(patch.remove_tag_ids)) body.tag_ids = (body.tag_ids || []).filter((x) => !patch.remove_tag_ids.map(Number).includes(x));
+    if (body.time) body.time = String(body.time).slice(0, 5);
+    const v = await validateTx(body, settings);
+    if (v.error) { failed.push({ id, error: v.error }); continue; }
+    v.t.rate = before.rate;
+    await dbtx((cq) => saveTx(cq, id, v));
+    await audit('transactions', id, 'update', before, await fullTx(id), 'bulk');
+    done++;
+  }
+  res.json({ ok: true, done, failed });
 }));
 
 // ---------- attachments ----------
@@ -611,7 +659,14 @@ r.get('/trash', wrap(async (req, res) => {
   res.json(out);
 }));
 r.post('/trash/restore', wrap(async (req, res) => {
-  const { entity, id } = req.body || {};
+  const { entity, id, ids } = req.body || {};
+  if (Array.isArray(ids)) { // several at once (undo of a bulk delete)
+    if (entity !== 'transactions') return bad(res, 'invalid_entity');
+    const list = ids.map(Number).filter(Boolean);
+    if (list.length) await q('UPDATE transactions SET deleted_at=NULL WHERE id IN (?)', [list]);
+    await audit('transactions', null, 'restore', null, null, `${list.length} transactions`);
+    return res.json({ ok: true });
+  }
   if (!TRASH[entity]) return bad(res, 'invalid_entity');
   await q(`UPDATE ${entity} SET deleted_at=NULL WHERE id=?`, [id]);
   if (entity === 'codes') {
@@ -751,31 +806,40 @@ async function runPayouts() {
     const step = PAY_STEP[sv.payout];
     if (!step) continue;
     const start = String(sv.start_date || sv.created_at).slice(0, 10);
-    // turning it on never back-fills old periods: returns start from the day it was switched on
-    if (!sv.last_payout) { await q('UPDATE savings SET last_payout=? WHERE id=?', [today < start ? start : today, sv.id]); continue; }
-    const last = String(sv.last_payout).slice(0, 10);
+    // never paid yet: catch up from the start date (a certificate added late gets its past returns)
+    const last = sv.last_payout ? String(sv.last_payout).slice(0, 10) : start;
     const end = sv.maturity_date && String(sv.maturity_date).slice(0, 10) < today ? String(sv.maturity_date).slice(0, 10) : today;
-    let k = 1, guard = 0, lastDone = last;
-    for (; guard < 5000; k++, guard++) {
+    const toVault = sv.payout_target !== 'wallet' || !sv.payout_wallet_id;
+    const en = settings.language === 'en';
+    // missed periods are grouped one transaction per month (each day still compounds on the previous one)
+    let group = null, lastDone = last;
+    const flush = async () => {
+      if (!group || !(group.amount > 0)) { group = null; return; }
+      const amount = Math.round(group.amount * 100) / 100;
+      const label = group.count > 1 ? (en ? ` (${group.count} ${sv.payout === 'daily' ? 'days' : 'periods'} to ${group.to})` : ` (${group.count} ${sv.payout === 'daily' ? 'يوم' : 'فترة'} لحد ${group.to})`) : '';
+      const body = { type: 'income', date: group.to, time: '09:00', amount, income_target: toVault ? 'savings' : 'wallet', savings_id: sv.id, wallet_id: toVault ? null : sv.payout_wallet_id, category_id: cat?.id || null, notes: (en ? 'Return · ' : 'عائد · ') + sv.name + label, client_uid: `pay-${sv.id}-${group.to}` };
+      group = null;
+      if (await one('SELECT id FROM transactions WHERE client_uid=?', [body.client_uid])) return;
+      const v = await validateTx(body, settings);
+      if (v.error) { console.error('payout', sv.id, v.error); return; }
+      const id = await dbtx(async (cq) => { const nid = await saveTx(cq, null, v); await cq('UPDATE transactions SET client_uid=? WHERE id=?', [body.client_uid, nid]); return nid; });
+      ctx.txs.push({ ...v.t, id, splits: [], amount, rate: 1 }); // so later periods compound on it
+      made++;
+    };
+    for (let k = 1, guard = 0; guard < 20000; k++, guard++) {
       const d = payDate(start, k, step);
       if (d > end) break;
       if (d <= last) continue;
+      if (group && group.month !== d.slice(0, 7)) await flush();
       const st = L.savingsStats(ctx, { asOf: d })[sv.id];
-      const base = Number(st?.value || 0);
-      const amount = Math.round(((base * Number(sv.rate_pct)) / 100 / PAY_PER_YEAR[sv.payout]) * 100) / 100;
+      const base = Number(st?.value || 0) + (toVault && group ? group.amount : 0);
+      const amount = (base * Number(sv.rate_pct)) / 100 / PAY_PER_YEAR[sv.payout];
+      group ||= { month: d.slice(0, 7), amount: 0, count: 0 };
+      group.amount += amount; group.count++; group.to = d;
       lastDone = d;
-      if (!(amount > 0)) continue;
-      const toVault = sv.payout_target !== 'wallet' || !sv.payout_wallet_id;
-      const body = { type: 'income', date: d, time: '09:00', amount, income_target: toVault ? 'savings' : 'wallet', savings_id: sv.id, wallet_id: toVault ? null : sv.payout_wallet_id, category_id: cat?.id || null, notes: (settings.language === 'en' ? 'Return · ' : 'عائد · ') + sv.name, client_uid: `pay-${sv.id}-${d}` };
-      const exists = await one('SELECT id FROM transactions WHERE client_uid=?', [body.client_uid]);
-      if (exists) continue;
-      const v = await validateTx(body, settings);
-      if (v.error) { console.error('payout', sv.id, v.error); break; }
-      const id = await dbtx(async (cq) => { const nid = await saveTx(cq, null, v); await cq('UPDATE transactions SET client_uid=? WHERE id=?', [body.client_uid, nid]); return nid; });
-      ctx.txs.push({ ...v.t, id, splits: [], amount, rate: 1 }); // so the next period compounds on it
-      made++;
     }
-    if (lastDone !== last) await q('UPDATE savings SET last_payout=? WHERE id=?', [lastDone, sv.id]);
+    await flush();
+    if (lastDone !== (sv.last_payout ? String(sv.last_payout).slice(0, 10) : null)) await q('UPDATE savings SET last_payout=? WHERE id=?', [lastDone, sv.id]);
   }
   if (made) await audit('savings', null, 'payout', null, null, `${made} returns`);
   return made;

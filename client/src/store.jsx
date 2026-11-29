@@ -139,8 +139,8 @@ export function AppProvider({ children }) {
     return { wallets: m(data.wallets), people: m(data.people), categories: m(data.categories), investments: m(data.investments), tags: m(data.tags), payment_methods: m(data.payment_methods || []), savings: m(data.savings || []) };
   }, [data]);
 
-  undoRef = (entity, id) => toast(t('deleted'), 'ok', { label: '↶ ' + t('undo'), fn: async () => {
-    try { await api.post('/trash/restore', { entity, id }); toast(t('restored')); await changed(); } catch (e) { toastError(e); }
+  undoRef = (entity, id) => toast(Array.isArray(id) ? `${t('deleted')} · ${id.length}` : t('deleted'), 'ok', { label: '↶ ' + t('undo'), fn: async () => {
+    try { await api.post('/trash/restore', Array.isArray(id) ? { entity, ids: id } : { entity, id }); toast(t('restored')); await changed(); } catch (e) { toastError(e); }
   } });
   const value = {
     data, maps, authed, setAuthed, locked, setLocked, offline, queued, refresh, changed, version, lang, toast, toastError, saveSettings,

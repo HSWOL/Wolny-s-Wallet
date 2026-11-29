@@ -351,3 +351,5 @@ html.ww-cover body::after { content: ''; position: fixed; inset: 0; z-index: 999
 .fav-tools button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; width: 28px; height: 26px; cursor: pointer; }
 .offline-bar { background: var(--warn-soft); color: var(--warn); text-align: center; font-size: .85rem; font-weight: 600; padding: 6px 12px; border-radius: 10px; margin: 8px 16px 0; }
 .offline-bar.sync { background: var(--info-soft); color: var(--info); }
+.bulk-row { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.lp { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

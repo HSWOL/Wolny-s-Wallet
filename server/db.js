@@ -12,6 +12,8 @@ const pool = mysql.createPool({
   dateStrings: true,
   decimalNumbers: true,
   supportBigNumbers: true,
+  // the database is on the same server (127.0.0.1), so asking it for its key is safe
+  allowPublicKeyRetrieval: true,
 });
 
 async function q(sql, params = []) {
